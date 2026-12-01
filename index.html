@@ -380,7 +380,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "190";   // bump together with CACHE in sw.js
+const APP_VERSION = "191";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -1122,6 +1122,41 @@ function normalize(t, id, f, emailById, col){
   return out;
 }
 
+// After someone signs into RCI Serve, quietly mark them "Access Complete" on every team app's own
+// first-sign-in check (the same Pending/Complete/Failed "Access Status" column each team app's own
+// Onboarding.confirmSelf() writes once that person opens that specific app) for any team roster row that
+// matches their sign-in email. Without this, a person who has only ever opened RCI Serve -- not the team
+// app itself -- keeps showing "Access Pending" there even though they've clearly signed in successfully.
+// Runs once per session, only for teams whose roster actually loaded for this account (accessVerified),
+// and only touches a row that isn't already Complete.
+async function confirmTeamAccess(){
+  if (DEMO || S.teamAccessChecked) return;
+  S.teamAccessChecked = true;
+  const myEmails = new Set((S.me?.emails || []).map(lc));
+  if (!myEmails.size) return;
+  for (const t of TEAMS){
+    const team = S.teams[t.key];
+    if (!team?.accessVerified) continue;
+    const mine = (team.items || []).filter(i => i.kind === "profile" && i.email && myEmails.has(lc(i.email)));
+    if (!mine.length) continue;
+    const s = API.sites[t.key]; if (!s) continue;
+    try {
+      if (s.accessStatusCol === undefined){
+        const cols = (await API.g(`/sites/${s.siteId}/lists/${s.listId}/columns?$select=name,displayName,choice`)).value || [];
+        const col = cols.find(c => c.name === "AccessStatus" || c.displayName === "Access Status");
+        s.accessStatusCol = (col && ["Pending","Complete","Failed"].every(v => col.choice?.choices?.includes(v))) ? col.name : null;
+      }
+      if (!s.accessStatusCol) continue;
+      for (const row of mine){
+        try {
+          const cur = await API.g(`/sites/${s.siteId}/lists/${s.listId}/items/${row.rowId}?$expand=fields($select=${s.accessStatusCol})`);
+          if (cur?.fields?.[s.accessStatusCol] === "Complete") continue;
+          await API.update(t.key, row.rowId, { [s.accessStatusCol]: "Complete" });
+        } catch(e){ console.warn(t.name + ": couldn't confirm access for this account.", e); }
+      }
+    } catch(e){ console.warn(t.name + ": couldn't check the Access Status column.", e); }
+  }
+}
 /* What "Accept" writes, per team (the same as each app's own Accept button). */
 function acceptFields(item){
   if (item.team === "productions" || item.team === "worship") return { Status: "Accepted", Published: "Request Approved" };
@@ -1197,7 +1232,7 @@ const S = { phase: "boot", error: "", me: null, photo: null, view: "home", teams
             busy: new Set(), cal: { month: null, sel: null, off: loadFilter("cal"), form: null, busy: false }, hideInstall: false,
             annEdit: false, annDraft: null, annConfirm: null, annOff: loadFilter("ann"), weekOff: loadFilter("week"), payrollOff: loadFilter("payroll"), payrollDayOff: loadFilter("payroll-day"),
             notesSeen: loadNotesSeen(),
-            churchEventPage: null, calEventBack: "home", bdayWish: null, bdayWishBusy: false, pastorPhotoBusy: null, dashCategory: "all" };
+            churchEventPage: null, calEventBack: "home", bdayWish: null, bdayWishBusy: false, pastorPhotoBusy: null, dashCategory: "all", teamAccessChecked: false };
 /* Teams this signed-in person can "Send to": only the ones they actually admin. */
 const sendableTeams = () => TEAMS.filter(isEditorOf);
 /* Always pushed to on every Service Notes save, for any RCI Leader, regardless of their own
@@ -1407,6 +1442,7 @@ async function loadAll(){
   if (!S.cal.sel){ const first = upcoming()[0]; S.cal.sel = first && first.date <= addDays(todayKey(), 31) ? first.date : todayKey(); }
   updateBadge(); render();
   void maybeBalloons();
+  void confirmTeamAccess();
   void Rosters.load('leadership').then(() => Push.init());
   void Comm.load().then(() => { if (S.phase === 'ready' && !Comm.busy && !document.activeElement?.closest('input,textarea,select,[contenteditable="true"]')) render(); });
   void ensureRecurringServices();
