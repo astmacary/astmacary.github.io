@@ -1,5 +1,13 @@
 /* Roster display stays within each ministry's existing SharePoint access.
    Manual Leadership entries are authenticated administrator events in the Serve board. */
+// Some guest accounts (e.g. a .edu account set up by another school's IT) come back from Microsoft
+// with their directory name stored "Last, First Middle" instead of "First Middle Last". Flip it so
+// it reads like everyone else's name everywhere it's shown (Teams roster cards, Roles & Permissions, etc).
+function normalizeDisplayName(name) {
+  const s = String(name || "").trim();
+  const m = /^([^,]+),\s*(.+)$/.exec(s);
+  return m ? `${m[2]} ${m[1]}`.replace(/\s+/g, " ").trim() : s;
+}
 const Rosters = {
   generation: 0, search: "", open: new Set(), data: {}, errors: {}, tasks: {}, identities: new Map(), photos: new Map(), extraEditors: {}, saving: false, profiles: {}, leadershipSettings: {}, profileDetailEvents: [], cardDetailEvents: [], aboutId: '', aboutEditing: false, aboutDraft: null, accessStates: {}, editingProfile: false, profileDraft: null, profileSaving: false, deleteKey: '', leadershipChanges: new Map(), demoLeadershipEvents: [],
   places: ["Productions", "Security", "Ushers & Altar Workers", "Worship & Arts", "Men", "Women", "Elders", "Deacons", "Production Coordinator", "Benevolence", "Shepherd’s Care", "Salvation Army", "Marriage", "Evangelism", "Young Adults", "Youth", "Children Ministry", "Young Acolytes", "Parking Lot", "Property Management", "Medical", "Prayer", "Online", "New Members", "Marketing", "Armor Bearers", "Soul Care", "Recovery", "Greeters", "Guest Services", "Servant’s Heart", "Visitors Reception"].sort((a,b) => a.localeCompare(b,'en',{sensitivity:'base'})),
@@ -119,7 +127,7 @@ const Rosters = {
       const rows = await API.all('/users?$select=id,displayName,givenName,mail,userPrincipalName&$filter=' + encodeURIComponent(`mail eq '${quoted}' or userPrincipalName eq '${quoted}'`));
       if (rows.length !== 1) throw new Error('No single Microsoft account matches this sign-in email.');
       const u = rows[0];
-      return { userId: u.id, principal: u.userPrincipalName, name: u.displayName, first: u.givenName || '', email, emails: [email, u.mail, u.userPrincipalName].filter(Boolean).map(lc) };
+      return { userId: u.id, principal: u.userPrincipalName, name: normalizeDisplayName(u.displayName), first: u.givenName || '', email, emails: [email, u.mail, u.userPrincipalName].filter(Boolean).map(lc) };
     })().catch(e => { this.identities.delete(email); throw e; }));
     return this.identities.get(email);
   },
