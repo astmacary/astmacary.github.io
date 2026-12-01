@@ -227,6 +227,7 @@ button.row.row-clickable:hover{background:var(--surface-2)}
 .ann-side > .iconbtn{margin:-2px -2px 0 0}
 .ann-fly{display:flex;flex-direction:column;align-items:flex-end;gap:4px;margin-top:auto}
 .linkbtn.flyer-tog{text-decoration:none;margin-top:auto}
+.svc-add-btn{align-self:flex-start;margin:0 0 10px;border:1.5px dashed var(--accent);color:var(--accent);background:transparent}
 .linkbtn.danger{color:var(--bad)}
 .linkbtn.go-link{color:var(--ok)}
 .ann-form{border-top:1px solid var(--line);margin-top:14px;padding-top:14px;display:flex;flex-direction:column;gap:12px}
@@ -380,7 +381,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "191";   // bump together with CACHE in sw.js
+const APP_VERSION = "192";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -1519,6 +1520,59 @@ async function churchSave(){
   } catch(e){ toast("Couldn't save. " + e.message, true); }
   S.cal.busy = false; render();
 }
+/* ---------- Extra service for every team (Dec 1, 2026) ----------
+   e.g. a Sunday Evening service on Dec 6. "＋ Add Service for Every Team" adds it to the Church Calendar and writes one
+   blank "marker" row (date + Service Category, nothing else) to every team schedule this person can write to, skipping
+   teams that already have that service that day. Each team app shows the marker as a second service on Edit Schedule
+   (not as a card), where its admins add the people serving. Removing the church entry removes markers still left blank. */
+const SERVICE_CHOICES = ["Sunday Morning", "Sunday Evening", "Monday Night", "Tuesday Night", "Wednesday Night", "Thursday Night", "Friday Night", "Saturday"];
+const isBlankRow = i => !i.fullName && !i.role && !i.email && !i.guestName;
+function svcAddForm(k){
+  return `<section class="panel cform"><label>Service on ${esc(fmtShort(k))}<select data-field="svc">${SERVICE_CHOICES.map(c => `<option>${esc(c)}</option>`).join("")}<option value="__other">Other…</option></select></label>
+    <label class="svc-other" hidden>Service name<input type="text" data-field="svc-other" maxlength="60" placeholder="e.g. Christmas Eve Service"></label>
+    <span class="hint">Adds it to the Church Calendar and to every team's schedule, so each team can assign people for it.</span>
+    <div class="cform-acts"><button class="btn" data-act="svc-cancel" ${S.cal.busy ? "disabled" : ""}>Cancel</button>
+      <button class="btn primary" data-act="svc-save" ${S.cal.busy ? "disabled" : ""}>${S.cal.busy ? "Adding…" : "Add Service"}</button></div></section>`;
+}
+async function teamsService(date, cat, on){
+  const done = [], failed = [];
+  for (const t of TEAMS){
+    const site = API.sites?.[t.key], data = S.teams[t.key]; if (!data?.items || (!site && !DEMO)) continue;
+    const same = i => i.date === date && lc(i.category) === lc(cat);
+    try {
+      if (on){
+        if (data.items.some(same)) continue;
+        const col = site?.col || {}, fields = { [teamDateCol(t, col)]: date + "T12:00:00Z", [teamCatCol(t, col)]: cat };
+        const r = DEMO ? { id: "d" + Date.now() + t.key } : await API.g(`/sites/${site.siteId}/lists/${site.listId}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fields }) });
+        data.items.push({ team: t.key, rowId: String(r.id), id: t.key + ":" + r.id, kind: "other", date, category: cat, role: "", fullName: "", email: "", pending: false, confirmed: false });
+      } else {
+        const rows = data.items.filter(i => same(i) && isBlankRow(i)); if (!rows.length) continue;
+        for (const i of rows){ if (!DEMO) await API.g(`/sites/${site.siteId}/lists/${site.listId}/items/${i.rowId}`, { method: "DELETE" }); }
+        data.items = data.items.filter(i => !rows.includes(i));
+      }
+      done.push(t.name);
+    } catch(e){ failed.push(t.name); console.warn(t.name + ": couldn't update the service", e); }
+  }
+  return { done, failed };
+}
+async function svcSave(){
+  if (S.cal.busy) return;
+  const date = S.cal.sel, pick = document.querySelector('[data-field="svc"]')?.value || "";
+  const cat = (pick === "__other" ? (document.querySelector('[data-field="svc-other"]')?.value || "") : pick).trim().replace(/\s+/g, " ");
+  if (!cat){ toast("Choose or type the service first.", true); return; }
+  if (/^(no service|absent)$/i.test(cat)){ toast("That name can't be used for a service.", true); return; }
+  S.cal.busy = true; render();
+  try {
+    if (!(S.church.items || []).some(x => x.date === date && lc(x.title) === lc(cat))){
+      const e = DEMO ? { id: "church-" + Date.now(), rowId: "demo-" + Date.now(), date, title: cat } : await API.churchCreate(cat, date);
+      S.church.items = [...(S.church.items || []), e];
+    }
+    const r = await teamsService(date, cat, true);
+    S.cal.svcAsk = null; saveCache();
+    toast(`Added ${cat}, ${fmtShort(date)}` + (r.done.length ? ` · teams: ${r.done.join(", ")}` : " · every team already had it") + (r.failed.length ? ` · couldn't add to ${r.failed.join(", ")}` : ""), !!r.failed.length);
+  } catch(e){ toast("Couldn't add it. " + e.message, true); }
+  S.cal.busy = false; render();
+}
 async function churchRemove(rowId){
   if (S.cal.busy) return;
   const item = (S.church.items || []).find(x => x.rowId === rowId);
@@ -1526,7 +1580,8 @@ async function churchRemove(rowId){
   try {
     if (!DEMO) await API.churchDelete(rowId);
     S.church.items = (S.church.items || []).filter(x => x.rowId !== rowId);
-    const noSvc = item && lc(item.title) === "no service" ? await teamsNoService(item.date, false) : null;
+    const noSvc = item && lc(item.title) === "no service" ? await teamsNoService(item.date, false)
+      : item ? await teamsService(item.date, item.title, false) : null;   // only blank markers are removed; rows with people stay
     // Deleting a recurring service (Sunday Worship / Wednesday Bible Study) shouldn't bring it right back
     // the next time ensureRecurringServices() runs — leave a quiet marker so that date stays skipped.
     const recurring = item && RECURRING_SERVICES.find(r => lc(r.title) === lc(item.title));
@@ -2397,6 +2452,7 @@ function viewCalendar(){
         ${canEditChurch ? `<button class="iconbtn sm" data-act="church-add" aria-label="Add a church event">${ICON.plus}</button>
         <button class="iconbtn sm danger" data-act="church-noservice" aria-label="Mark no service this day">${ICON.ban}</button>` : ""}</div>` : ""}</div>
       ${f ? churchForm(f) : ""}
+      ${canEditChurch && !f ? (S.cal.svcAsk === sel ? svcAddForm(sel) : `<button class="btn svc-add-btn" data-act="svc-ask">＋ Add Service for Every Team</button>`) : ""}
       <div class="panel">${dayList.length ? dayList.map(i => i.team === "church" ? churchRow(i, canEditChurch) : MINISTRIES.some(x => x.key === i.team) ? ministryRow(i) : itemRow(i, false)).join("") : `<div class="empty">No events scheduled.</div>`}</div>
       <p class="hint">${canEditChurch ? "Shows your own assignments on every team, plus the Church calendar." : "Shows your own assignments on every team."} Each team's Calendar shows the whole team.</p></section>`;
 }
@@ -2703,6 +2759,9 @@ document.addEventListener("click", async e => {
   else if (act === "payroll-day-toggle"){ const k = b.dataset.k; S.payrollDayOff.has(k) ? S.payrollDayOff.delete(k) : S.payrollDayOff.add(k); saveFilter("payroll-day", S.payrollDayOff); render(); }
   else if (act === "flyer-open"){ if (b.dataset.url) openLightbox(b.dataset.url, b.querySelector("img")?.alt); }
   else if (act === "flyer-toggle"){ toggleFlyerCollapsed(b.dataset.flyerId); render(); }
+  else if (act === "svc-ask"){ S.cal.svcAsk = S.cal.sel; S.cal.form = null; render(); }
+  else if (act === "svc-cancel"){ S.cal.svcAsk = null; render(); }
+  else if (act === "svc-save") svcSave();
   else if (act === "church-add"){ S.cal.form = { mode: "add", rowId: null, title: "", date: S.cal.sel || todayKey(), targets: [] }; render(); document.querySelector('[data-field="title"]')?.focus(); }
   else if (act === "church-edit"){
     const date = b.dataset.date || S.cal.sel;
@@ -2794,6 +2853,7 @@ document.addEventListener("click", async e => {
   }
 });
 document.addEventListener("change", e => {
+  if (e.target.dataset?.field === "svc"){ const o = document.querySelector(".svc-other"); if (o){ o.hidden = e.target.value !== "__other"; if (!o.hidden) o.querySelector("input")?.focus(); } return; }
   if (e.target.id === "abt-who"){ S.abt.who = e.target.value; S.abt.sel = new Set(); S.abtConfirm = null; S.abt.done = null; render(); return; }
   if (e.target.id === "imp-person-select"){ S.impPersonPick = e.target.value; render(); }
   if (e.target.id === "dash-cat"){ S.dashCategory = e.target.value; render(); }
