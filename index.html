@@ -402,7 +402,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "196";   // bump together with CACHE in sw.js
+const APP_VERSION = "197";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -2151,6 +2151,25 @@ function dashCalInit(){
   if (!S.dashCal) S.dashCal = { month: today.slice(0,7), sel: today };
   return S.dashCal;
 }
+// Orders service-category names the way a leader thinks about the week: Sunday Morning, Sunday
+// Evening, then Monday..Saturday in order, morning before evening before night; Bible Study is
+// pinned right before Wednesday Night (it has no day name of its own, but is Wednesday's service);
+// anything unrecognized sorts last, alphabetically.
+function serviceSortKey(name){
+  const n = lc(name || "");
+  const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+  let dayIdx = days.findIndex(d => n.includes(d));
+  const isBibleStudy = /bible study/.test(n);
+  if (dayIdx === -1 && isBibleStudy) dayIdx = 3;   // Wednesday
+  if (dayIdx === -1) return [7, 0, n];
+  let sub = 3;
+  if (isBibleStudy) sub = 3;
+  else if (/morning/.test(n)) sub = 0;
+  else if (/afternoon/.test(n)) sub = 1;
+  else if (/evening/.test(n)) sub = 2;
+  else if (/night/.test(n)) sub = 4;
+  return [dayIdx, sub, n];
+}
 function leaderDashboard(){
   const today = todayKey(), yearStart = today.slice(0,4) + "-01-01", monthStart = today.slice(0,7) + "-01", curYear = today.slice(0,4);
   const withItems = leadershipWithItems();
@@ -2196,28 +2215,31 @@ function leaderDashboard(){
     const confirmed = items.filter(i => i.confirmed).length;
     return { t, total: items.length, confirmed };
   }).filter(x => x.total);
+  const sortedCats = [...cats].sort((a,b) => { const ka = serviceSortKey(a), kb = serviceSortKey(b); return ka[0] - kb[0] || ka[1] - kb[1] || ka[2].localeCompare(kb[2]); });
   return `<section class="sec"><h2 class="section-label">Leadership</h2>
     <div class="panel pad cal" style="margin-bottom:12px"><div class="cal-head"><b>${esc(dcLabel)}</b><div class="cal-nav"><button class="btn sm" data-act="dash-cal-today">Today</button><button class="iconbtn" data-act="dash-month" data-d="-1" aria-label="Previous month">${ICON.prev}</button><button class="iconbtn" data-act="dash-month" data-d="1" aria-label="Next month">${ICON.next}</button></div></div>
       <div class="dow" aria-hidden="true"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
       <div class="days">${dcCells}</div>
-      ${selHasService ? `<div style="margin-top:14px"><b>Service Report — ${esc(fmtDay(dc.sel))}</b>
-        <div class="panel pad" style="margin-top:6px">
+    </div>
+    <section class="sec" style="margin:0 0 12px"><h2 class="section-label">Service Report — ${esc(fmtDay(dc.sel))}</h2>
+      ${selHasService ? `<div class="panel pad">
           ${dashRow("Leaders absent", selMissed.length ? `<button type="button" class="linkbtn" style="margin:0" data-act="dash-abs-toggle" aria-expanded="${!!S.dashAbsOpen}">${selMissed.length} ${S.dashAbsOpen ? "▲" : "▼"}</button>` : `<span class="hint">None</span>`)}
           ${selMissed.length && S.dashAbsOpen ? `<div class="dash-abs-names">${selMissed.map(p => `<span class="chip">${esc(p.name)}</span>`).join("")}</div>` : ""}
           ${selCounts.length ? selCounts.map(r => dashRow(esc(r.service || "Church Attendance Count"), `<b>${r.count == null ? "—" : Number(r.count).toLocaleString()}</b>`)).join("") : dashRow("Church Attendance Count", `<span class="hint">No count entered</span>`)}
           ${dashRow("Baptisms", `<span class="hint">Coming once the Deacons app is built</span>`)}
           ${dashRow("New Membership", `<span class="hint">Coming once the new members app is built</span>`)}
-        </div>
-      </div>` : `<p class="hint" style="margin-top:14px">No service scheduled ${esc(fmtDay(dc.sel))}.</p>`}
-    </div>
+        </div>` : `<p class="hint">No service scheduled ${esc(fmtDay(dc.sel))}.</p>`}
+    </section>
     <section class="sec" style="margin:0 0 12px"><h2 class="section-label">Church Attendance Report</h2>
       <div class="panel pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><b>Counts by Service</b>${churchByCat.length ? chartToggle("churchCount") : ""}</div>
         ${churchByCat.length ? renderChart("churchCount", churchByCat.map(x => ({ label: x.c, value: x.last && x.last.count != null ? Number(x.last.count) : 0 }))) : ""}
         ${churchByCat.length ? churchByCat.map(x => dashRow(esc(x.c), `Last: <b>${x.last && x.last.count != null ? Number(x.last.count).toLocaleString() : "—"}</b>${x.last ? ` <small>(${esc(Attendance.fmt(x.last.date))})</small>` : ""}<br><small>This month: ${x.month.toLocaleString()} · ${curYear}: ${x.year.toLocaleString()}</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
       </div>
       <div class="panel pad" style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><b>Leader Absences — ${curYear}</b><button type="button" class="linkbtn" style="margin:0" data-act="leader-abs-open">Full report →</button></div>
-        ${cats.length ? `<div class="field" style="margin:8px 0"><label for="dash-cat">Service</label><select id="dash-cat">${["all", ...cats].map(c => `<option value="${esc(c)}" ${sel === c ? "selected" : ""}>${c === "all" ? "All services" : esc(c)}</option>`).join("")}</select></div>` : ""}
-        ${absenceRows.length ? chartToggle("leaderAbs") : ""}
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0">
+          ${cats.length ? `<select id="dash-cat" style="width:auto;max-width:180px">${["all", ...sortedCats].map(c => `<option value="${esc(c)}" ${sel === c ? "selected" : ""}>${c === "all" ? "All services" : esc(c)}</option>`).join("")}</select>` : "<span></span>"}
+          ${absenceRows.length ? chartToggle("leaderAbs") : ""}
+        </div>
         ${absenceRows.length ? renderChart("leaderAbs", absenceRows.map(r => ({ label: r.p.name, value: r.total }))) : `<p class="hint" style="margin:6px 0 0">No absences in ${curYear}.</p>`}
       </div>
     </section>
