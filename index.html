@@ -441,7 +441,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "208";   // bump together with CACHE in sw.js
+const APP_VERSION = "209";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -1173,7 +1173,7 @@ function normalize(t, id, f, emailById, col){
     guestName: g("GuestName") || "", instructions: g("Instructions") || "", phone: g("PhoneNumber") || "", personId: f[(col.Name || "Name") + "LookupId"] || "" };
   if (roster) return [{ ...common, kind: "profile", role: "", pending: false, confirmed: false,
     gone: (t.key === "security" || t.key === "armorbearers" || t.key === "greeters") ? lc(g("ArchiveStatus")) === "archive" : lc(status) === "unavailable" }];
-  const kind = (!dateRaw || lc(cat) === "no service") ? "other" : "assign";
+  const kind = (!dateRaw || /^(absent|no service)$/i.test(cat)) ? "other" : "assign";   // Absent = a day off, not a position
   const p1 = g("Placement") || "", p2 = g("Placement2") || "", st2 = g("Status2") || "";
   const req = (role, st) => lc(st) === "pending" && filled(cat) && filled(name) && filled(role);
   const out = [];
