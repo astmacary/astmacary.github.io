@@ -288,6 +288,9 @@ button.row.row-clickable:hover{background:var(--surface-2)}
 .chart-toggle .chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .dash-abs-names{display:flex;flex-wrap:wrap;gap:6px 8px;margin:6px 0 2px}
 .dash-select{width:auto;max-width:180px;min-height:38px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-family:var(--body);font-size:14px;color:var(--fg)}
+.chevbtn{background:none;border:none;padding:4px 0;margin-top:4px;color:var(--muted);font-size:13px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.chevbtn .chev{display:inline-flex;width:14px;height:14px;transition:transform .15s}
+.chevbtn .chev.open{transform:rotate(180deg)}
 .dash-team-details summary{list-style:none;cursor:pointer}
 .dash-team-details summary::-webkit-details-marker{display:none}
 .dash-team-details[open] summary .roster-chevron svg{transform:rotate(180deg)}
@@ -391,7 +394,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
 <script src="/communications.js?v=108"></script>
 <script src="/push-config.js?v=95"></script>
 <script src="/push-client.js?v=96"></script>
-<script src="/rosters.js?v=85"></script>
+<script src="/rosters.js?v=86"></script>
 <script src="/announcement-sharing.js?v=47"></script>
 <script src="/attendance.js?v=4"></script>
 <script>
@@ -403,7 +406,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "198";   // bump together with CACHE in sw.js
+const APP_VERSION = "199";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -2150,7 +2153,7 @@ function viewDashboards(){
   const back = `<button class="back" data-act="dash-back">‹ Back</button>`;
   let out = `<div class="page-h">${back}<h1 class="page">Dashboards</h1></div>`;
   if (canViewLeaderDash()) out += leaderDashboard();
-  out += myLedTeams().map(teamDashboard).join("");
+  if (!isAnyPastor()) out += myLedTeams().map(teamDashboard).join("");
   return out;
 }
 function dashCalInit(){
@@ -2188,19 +2191,14 @@ function leaderDashboard(){
     return { p: x.p, total: yr.length };
   }).filter(r => r.total > 0).sort((a,b) => b.total - a.total);
 
-  // Church count, grouped by service category: last count, this month's total, and this year's total per category.
+  // Church count, grouped by service category: last count, and this month's and this year's average per category.
   const churchCats = [...new Set((Attendance.rows || []).map(r => r.service).filter(Boolean))].sort();
   const churchByCat = churchCats.map(c => {
     const rows = (Attendance.rows || []).filter(r => r.service === c); // already sorted newest-first
     const last = rows[0];
-    const sum = (from) => rows.filter(r => r.date >= from && r.date <= today && r.count != null).reduce((s,r) => s + Number(r.count), 0);
-    const counted = rows.filter(r => r.count != null);
-    const avg = counted.length ? Math.round(counted.reduce((s,r) => s + Number(r.count), 0) / counted.length) : null;
-    return { c, last, avg, month: sum(monthStart), year: sum(yearStart) };
+    const avgOf = (from) => { const counted = rows.filter(r => r.date >= from && r.date <= today && r.count != null); return counted.length ? Math.round(counted.reduce((s,r) => s + Number(r.count), 0) / counted.length) : null; };
+    return { c, last, monthAvg: avgOf(monthStart), yearAvg: avgOf(yearStart) };
   }).sort((a,b) => serviceSortKey(a.c)[0] - serviceSortKey(b.c)[0] || serviceSortKey(a.c)[1] - serviceSortKey(b.c)[1]);
-  // The most recent date with any attendance recorded, and the combined count across every service held that day.
-  const lastCountedDate = (Attendance.rows || []).reduce((m,r) => r.count != null && r.date > m ? r.date : m, "");
-  const lastDateTotal = lastCountedDate ? (Attendance.rows || []).filter(r => r.date === lastCountedDate && r.count != null).reduce((s,r) => s + Number(r.count), 0) : null;
 
   // A day counts as having a service scheduled if the church calendar has anything on it besides "No Service".
   const scheduledDates = new Set((S.church.items || []).filter(e => lc(e.title) !== "no service").map(e => e.date));
@@ -2235,19 +2233,19 @@ function leaderDashboard(){
     </div>
     <section class="sec" style="margin:0 0 12px"><h2 class="section-label">Service Report — ${esc(fmtDay(dc.sel))}</h2>
       ${selHasService ? `<div class="panel pad">
-          ${dashRow("Leaders absent", selMissed.length ? `<button type="button" class="linkbtn" style="margin:0" data-act="dash-abs-toggle" aria-expanded="${!!S.dashAbsOpen}">${selMissed.length} ${S.dashAbsOpen ? "▲" : "▼"}</button>` : `<span class="hint">None</span>`)}
+          ${dashRow("Leaders absent", selMissed.length ? `<button type="button" class="chevbtn" data-act="dash-abs-toggle" aria-expanded="${!!S.dashAbsOpen}">${selMissed.length} <span class="chev${S.dashAbsOpen ? " open" : ""}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m6 9 6 6 6-6"/></svg></span></button>` : `<span class="hint">None</span>`)}
           ${selMissed.length && S.dashAbsOpen ? `<div class="dash-abs-names">${selMissed.map(p => `<span class="chip">${esc(p.name)}</span>`).join("")}</div>` : ""}
-          ${selCounts.length ? selCounts.map(r => dashRow(esc(r.service || "Church Attendance Count"), `<b>${r.count == null ? "—" : Number(r.count).toLocaleString()}</b>`)).join("") : dashRow("Church Attendance Count", `<span class="hint">No count entered</span>`)}
+          ${selCounts.length ? selCounts.map(r => dashRow("Church Attendance Count", `<b>${r.count == null ? "—" : Number(r.count).toLocaleString()}</b>`)).join("") : dashRow("Church Attendance Count", `<span class="hint">No count entered</span>`)}
           ${dashRow("Baptisms", `<span class="hint">Coming once the Deacons app is built</span>`)}
           ${dashRow("New Membership", `<span class="hint">Coming once the new members app is built</span>`)}
         </div>` : `<p class="hint">No service scheduled ${esc(fmtDay(dc.sel))}.</p>`}
     </section>
     <section class="sec" style="margin:0 0 12px"><h2 class="section-label">Church Attendance Report</h2>
       <div class="panel pad">
-        ${lastCountedDate ? dashRow(`Total — ${esc(Attendance.fmt(lastCountedDate))}`, `<b>${lastDateTotal.toLocaleString()}</b>`) : ""}
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;${lastCountedDate ? "margin-top:10px" : ""}"><b>Average by Service</b>${churchByCat.length ? chartToggle("churchCount") : ""}</div>
-        ${churchByCat.length ? renderChart("churchCount", churchByCat.map(x => ({ label: x.c, value: x.avg || 0 }))) : ""}
-        ${churchByCat.length ? churchByCat.map(x => dashRow(esc(x.c), `Avg: <b>${x.avg == null ? "—" : x.avg.toLocaleString()}</b><br><small>Last: ${x.last && x.last.count != null ? Number(x.last.count).toLocaleString() : "—"}${x.last ? ` (${esc(Attendance.fmt(x.last.date))})` : ""}</small><br><small>This month: ${x.month.toLocaleString()} · ${curYear}: ${x.year.toLocaleString()}</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
+        ${dashRow(`Total — ${esc(fmtDay(dc.sel))}`, `<b>${selCounts.length ? selCounts.reduce((s,r) => s + (r.count != null ? Number(r.count) : 0), 0).toLocaleString() : "—"}</b>`)}
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px"><b>Average by Service</b>${churchByCat.length ? chartToggle("churchCount") : ""}</div>
+        ${churchByCat.length ? renderChart("churchCount", churchByCat.map(x => ({ label: x.c, value: x.yearAvg || 0 }))) : ""}
+        ${churchByCat.length ? churchByCat.map(x => dashRow(esc(x.c), `This month avg: <b>${x.monthAvg == null ? "—" : x.monthAvg.toLocaleString()}</b><br><small>${curYear} avg: ${x.yearAvg == null ? "—" : x.yearAvg.toLocaleString()}</small><br><small>Last: ${x.last && x.last.count != null ? Number(x.last.count).toLocaleString() : "—"}${x.last ? ` (${esc(Attendance.fmt(x.last.date))})` : ""}</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
       </div>
       <div class="panel pad" style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><b>Leader Absences — ${curYear}</b><button type="button" class="linkbtn" style="margin:0" data-act="leader-abs-open">Full report →</button></div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0">
