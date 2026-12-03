@@ -406,7 +406,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "199";   // bump together with CACHE in sw.js
+const APP_VERSION = "200";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -2191,13 +2191,20 @@ function leaderDashboard(){
     return { p: x.p, total: yr.length };
   }).filter(r => r.total > 0).sort((a,b) => b.total - a.total);
 
-  // Church count, grouped by service category: last count, and this month's and this year's average per category.
+  // Church count, grouped by service category: last count, and the previous month's, this
+  // month's, and this year's average per category.
+  const [tYear, tMonthNum] = today.slice(0,7).split("-").map(Number);
+  const prevMonthFirst = new Date(tYear, tMonthNum - 2, 1), prevMonthLast = new Date(tYear, tMonthNum - 1, 0);
+  const prevMonthStart = `${prevMonthFirst.getFullYear()}-${pad(prevMonthFirst.getMonth()+1)}-01`;
+  const prevMonthEnd = `${prevMonthLast.getFullYear()}-${pad(prevMonthLast.getMonth()+1)}-${pad(prevMonthLast.getDate())}`;
+  const prevMonthLabel = prevMonthFirst.toLocaleDateString(undefined, { month: "short" });
+  const curMonthLabel = new Date(tYear, tMonthNum - 1, 1).toLocaleDateString(undefined, { month: "short" });
   const churchCats = [...new Set((Attendance.rows || []).map(r => r.service).filter(Boolean))].sort();
   const churchByCat = churchCats.map(c => {
     const rows = (Attendance.rows || []).filter(r => r.service === c); // already sorted newest-first
     const last = rows[0];
-    const avgOf = (from) => { const counted = rows.filter(r => r.date >= from && r.date <= today && r.count != null); return counted.length ? Math.round(counted.reduce((s,r) => s + Number(r.count), 0) / counted.length) : null; };
-    return { c, last, monthAvg: avgOf(monthStart), yearAvg: avgOf(yearStart) };
+    const avgOf = (from, to = today) => { const counted = rows.filter(r => r.date >= from && r.date <= to && r.count != null); return counted.length ? Math.round(counted.reduce((s,r) => s + Number(r.count), 0) / counted.length) : null; };
+    return { c, last, prevMonthAvg: avgOf(prevMonthStart, prevMonthEnd), monthAvg: avgOf(monthStart), yearAvg: avgOf(yearStart) };
   }).sort((a,b) => serviceSortKey(a.c)[0] - serviceSortKey(b.c)[0] || serviceSortKey(a.c)[1] - serviceSortKey(b.c)[1]);
 
   // A day counts as having a service scheduled if the church calendar has anything on it besides "No Service".
@@ -2240,12 +2247,12 @@ function leaderDashboard(){
           ${dashRow("New Membership", `<span class="hint">Coming once the new members app is built</span>`)}
         </div>` : `<p class="hint">No service scheduled ${esc(fmtDay(dc.sel))}.</p>`}
     </section>
-    <section class="sec" style="margin:0 0 12px"><h2 class="section-label">Church Attendance Report</h2>
+    <section class="sec" style="margin:0 0 12px"><h2 class="section-label">Church Attendance Report — ${esc(fmtDay(dc.sel))}</h2>
       <div class="panel pad">
-        ${dashRow(`Total — ${esc(fmtDay(dc.sel))}`, `<b>${selCounts.length ? selCounts.reduce((s,r) => s + (r.count != null ? Number(r.count) : 0), 0).toLocaleString() : "—"}</b>`)}
+        ${dashRow("Total", `<b>${selCounts.length ? selCounts.reduce((s,r) => s + (r.count != null ? Number(r.count) : 0), 0).toLocaleString() : "—"}</b>`)}
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px"><b>Average by Service</b>${churchByCat.length ? chartToggle("churchCount") : ""}</div>
         ${churchByCat.length ? renderChart("churchCount", churchByCat.map(x => ({ label: x.c, value: x.yearAvg || 0 }))) : ""}
-        ${churchByCat.length ? churchByCat.map(x => dashRow(esc(x.c), `This month avg: <b>${x.monthAvg == null ? "—" : x.monthAvg.toLocaleString()}</b><br><small>${curYear} avg: ${x.yearAvg == null ? "—" : x.yearAvg.toLocaleString()}</small><br><small>Last: ${x.last && x.last.count != null ? Number(x.last.count).toLocaleString() : "—"}${x.last ? ` (${esc(Attendance.fmt(x.last.date))})` : ""}</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
+        ${churchByCat.length ? churchByCat.map(x => dashRow(esc(x.c), `${esc(prevMonthLabel)} avg: <b>${x.prevMonthAvg == null ? "—" : x.prevMonthAvg.toLocaleString()}</b><br><small>${esc(curMonthLabel)} avg: ${x.monthAvg == null ? "—" : x.monthAvg.toLocaleString()}</small><br><small>${curYear} avg: ${x.yearAvg == null ? "—" : x.yearAvg.toLocaleString()}</small><br><small>Last: ${x.last && x.last.count != null ? Number(x.last.count).toLocaleString() : "—"}${x.last ? ` (${esc(Attendance.fmt(x.last.date))})` : ""}</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
       </div>
       <div class="panel pad" style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><b>Leader Absences — ${curYear}</b><button type="button" class="linkbtn" style="margin:0" data-act="leader-abs-open">Full report →</button></div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0">
@@ -2283,6 +2290,9 @@ function pieChart(items){
     return { ...i, start, end, color: colors[idx % colors.length] };
   });
   const paths = segs.map(s => {
+    // A full-circle slice (the only segment, or 100%) has coincident start/end points, which
+    // degenerates an arc command to nothing: draw it as two half-circles instead.
+    if (s.end - s.start >= 0.9999) return `<circle cx="50" cy="50" r="45" fill="${s.color}"></circle>`;
     const [x1, y1] = toXY(s.start), [x2, y2] = toXY(s.end), large = (s.end - s.start) > 0.5 ? 1 : 0;
     return `<path d="M50,50 L${x1.toFixed(2)},${y1.toFixed(2)} A45,45 0 ${large} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${s.color}"></path>`;
   }).join("");
