@@ -71,7 +71,11 @@ const Rosters = {
     return '';
   },
   isLeadershipMember() { return DEMO || !!this.data.leadership?.some(p => this.isSelf(p)); },
-  hiddenLeadership: [],
+  /* Bishop Younger has two Microsoft accounts (pastor@therampchurch.com and
+     pastor@therampchurch.org), which resolve as two separate leadership entries
+     ("Bishop S.Y. Younger" and "Bishop Younger"). Hide the second display name so
+     he appears once, under "Bishop S.Y. Younger" — his real roster entry. */
+  hiddenLeadership: ['bishop younger'],
   /* Bishop Younger, Pastor Westgate, and Pastor Claude Gardner: on the Teams page, their own
      RCI Leadership container shows pastors only (same filtered view a non-member sees), and
      they can browse every other team's roster even though they're not on those rosters. */
