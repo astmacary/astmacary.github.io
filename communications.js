@@ -225,7 +225,22 @@ const Comm = {
   },
   own(r) { return !!S.me && (!!this.meId && r.authorId === this.meId || !!r.email && S.me.emails.map(lc).includes(lc(r.email))); },
   adminEmails(t = this.space()) { return [...(t?.editors || []), ...(this.extraAdmins[t?.key] || [])].map(lc); },
+  // Names (where known) of whoever "Contact leaders privately" actually reaches for a team: the
+  // same admin emails that gate the board-moderation tools and the Email/Text-the-Team buttons.
+  contactRecipientNames(t = this.space()) {
+    const emails = this.adminEmails(t);
+    if (!emails.length) return [];
+    const byEmail = {};
+    if (typeof Rosters !== 'undefined' && Rosters?.data) {
+      Object.values(Rosters.data).flat().forEach(p => { const e = lc(p?.email || (p?.emails || [])[0] || ''); if (e) byEmail[e] = p.name; });
+    }
+    (S.teams?.[t?.key]?.items || []).filter(i => i.kind === 'profile' && i.email).forEach(i => { byEmail[lc(i.email)] = byEmail[lc(i.email)] || i.fullName; });
+    return [...new Set(emails.map(e => byEmail[e] || e))].sort();
+  },
   isAdmin() { return DEMO || !!S.me?.emails.some(e => this.adminEmails().includes(lc(e))); },
+  // Pastors get the bulk Email/Text buttons specifically, without picking up board-moderation
+  // powers (pin/hide/show-hidden) that plain isAdmin() also grants.
+  canBulkMessage() { return this.isAdmin() || (typeof isAnyPastor === 'function' && isAnyPastor()); },
   async loadAdminEmails(t, siteId) {
     if (t.key === 'serve') return;
     this.extraAdmins[t.key] = [];
@@ -523,7 +538,9 @@ const Comm = {
     let content = '';
     if (!d) content = '<div class="empty">Loading messages…</div>';
     else if (this.mode === 'contact') {
-      content = !privateOn ? '<div class="panel pad">Private messaging is awaiting secure setup. Please contact your ministry leader directly for now.</div>' : (d.contactError ? `<div class="err">${esc(d.contactError)}</div>` : this.form('contact') + `<h2>Private messages</h2><p class="hint">Your submissions appear here. Leaders see the submissions they are authorized to read.</p>` + (d.contacts.length ? d.contacts.slice().sort((a,b) => b.at.localeCompare(a.at)).map(r => `<article class="panel pad"><h3>${esc(r.title)}</h3>${this.record(r,'contacts')}</article>`).join('') : '<div class="empty">No private messages yet.</div>'));
+      const names = this.contactRecipientNames(t);
+      const who = names.length ? `Goes to: ${esc(names.join(', '))}.` : "Leaders see the submissions they are authorized to read.";
+      content = !privateOn ? '<div class="panel pad">Private messaging is awaiting secure setup. Please contact your ministry leader directly for now.</div>' : (d.contactError ? `<div class="err">${esc(d.contactError)}</div>` : this.form('contact') + `<h2>Private messages</h2><p class="hint">Your submissions appear here. ${who}</p>` + (d.contacts.length ? d.contacts.slice().sort((a,b) => b.at.localeCompare(a.at)).map(r => `<article class="panel pad"><h3>${esc(r.title)}</h3>${this.record(r,'contacts')}</article>`).join('') : '<div class="empty">No private messages yet.</div>'));
     } else if (d.error) content = `<div class="err">${esc(d.error)}</div>`;
     else if (this.thread) {
       const root = this.roots(d).find(r => r.id === this.thread);
@@ -531,7 +548,7 @@ const Comm = {
     } else {
       const roots = this.roots(d), seen = this.markShown(t.key, roots);
       const activity = r => this.board(d).filter(x => x.id === r.id || x.parent === r.id).reduce((at,x) => x.at > at ? x.at : at,r.at);
-      const composer = CommBlast.view() + CommText.view() + `<button type="button" class="btn comm-compose-toggle" data-comm="toggle-compose" aria-expanded="${this.composeOpen}">${this.composeOpen ? '− Hide' : '+ Make a post'}</button>` + (this.composeOpen ? this.form('post') : '');
+      const composer = CommBlast.view() + CommText.view() + `<button type="button" class="btn comm-compose-toggle" data-comm="toggle-compose" aria-expanded="${this.composeOpen}">${this.composeOpen ? '− Hide' : '+ Make a post'}</button>` + (this.composeOpen ? `<p class="hint">Visible to everyone with access to the ${esc(t.name)} board${t.key === 'serve' ? ' (RCI Leadership)' : ''}.</p>` + this.form('post') : '');
       content = `<div class="comm-board" data-space="${esc(t.key)}" hidden></div>` + composer + (roots.length ? roots.sort((a,b) => Number(this.pinned(b.id,d)) - Number(this.pinned(a.id,d)) || activity(b).localeCompare(activity(a))).map(r => {
         const replies = this.visibleBoard(d).filter(x => x.parent === r.id), fresh = [r,...replies].some(x => (!seen.has(x.id) || this.newOnVisit.has(x.id)) && !this.own(x));
         return `<article class="panel pad"><div class="comm-topic-line"><button class="btn comm-topic" data-comm="thread" data-id="${esc(r.id)}">${this.pinned(r.id,d) ? '📌 ' : ''}${esc(r.title)}${fresh ? ' • New' : ''}</button>${this.actions(r,'board')}</div>${this.hiddenRow(r,d) ? '<span class="hint comm-hidden-label">Hidden from the board</span>' : ''}${this.edit?.id === r.id && this.edit?.kind === 'board' ? this.editForm(r,'board') : ''}<p class="hint">${esc(r.name)} · ${plural(replies.length,'reply','replies')}</p><div class="comm-text notes">${cleanHtml(r.text)}</div>${this.reactions(r)}</article>`;
@@ -682,7 +699,7 @@ const CommBlast = {
     }
     render();
   },
-  allowed() { return !S.imp && Comm.mode === 'board' && !Comm.thread && Comm.isAdmin() && !!Comm.space(); },
+  allowed() { return !S.imp && Comm.mode === 'board' && !Comm.thread && Comm.canBulkMessage() && !!Comm.space(); },
   view() {
     if (!this.allowed()) return '';
     if (this.space !== Comm.selected) { this.space = Comm.selected; this.open = false; this.showList = false; }
@@ -828,7 +845,7 @@ const CommText = {
     return { list, missing };
   },
   chip() { return this.allowed() ? `<button class="chipcheck" data-comm="text-toggle" aria-pressed="${this.open}">Text the Team</button>` : ''; },
-  allowed() { return !S.imp && Comm.mode === 'board' && !Comm.thread && Comm.isAdmin() && !!Comm.space(); },
+  allowed() { return !S.imp && Comm.mode === 'board' && !Comm.thread && Comm.canBulkMessage() && !!Comm.space(); },
   view() {
     if (!this.allowed()) return '';
     if (this.space !== Comm.selected) { this.space = Comm.selected; this.open = false; this.showList = false; }
