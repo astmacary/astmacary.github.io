@@ -441,7 +441,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "206";   // bump together with CACHE in sw.js
+const APP_VERSION = "207";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -2685,11 +2685,14 @@ async function myAbsenceSubmit(){
         await API.update(t.key, item.rowId, { TimeOffDate: dates[0] + "T12:00:00Z", Notes: html });
         item.timeOff = dates[0]; item.notes = html;
       } else if (t.key === "productions" || t.key === "worship"){
-        // Same as that app's own Time Off: one "Absent" row per day (Service Date and Time Off Date both
-        // set, so it shows in the list's Time Off view too).
-        const personCol = t.key === "productions" ? "PersonLookupId" : "NameEmailLookupId";
+        // Same as that app's own "No Service" write (teamsNoService): one "Absent" row per day, using
+        // each list's own real column names (Productions' date column is "ServiceDates", plural, not
+        // "ServiceDate" -- a hardcoded "ServiceDate"/"TimeOffDate" here 400'd against Productions, since
+        // neither of those is a real column on either list).
+        const col = site.col || {}, personCol = t.key === "productions" ? "PersonLookupId" : "NameEmailLookupId";
         for (const k of dates){
-          const fields = { ServiceDate: k + "T12:00:00Z", TimeOffDate: k + "T12:00:00Z", ServiceCategory: "Absent", Status: "Absent", FullName: item.fullName || null, Notes: html };
+          const fields = { [teamDateCol(t, col)]: k + "T12:00:00Z", [teamCatCol(t, col)]: "Absent", Notes: html };
+          if (t.key === "worship" && item.fullName) fields.FullName = item.fullName;
           if (item.personId) fields[personCol] = String(item.personId);
           const r = await API.g(`/sites/${site.siteId}/lists/${site.listId}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fields }) });
           S.teams[t.key].items.push(...normalize(t, String(r.id), fields, {}, site.col).map(i => ({ ...i, email: item.email || "", personId: item.personId || "" })));
