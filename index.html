@@ -422,7 +422,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "203";   // bump together with CACHE in sw.js
+const APP_VERSION = "204";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -2150,9 +2150,15 @@ function lastSunday(fromKeyStr){
 function leadershipWithItems(){
   return (Rosters.data.leadership || []).map(p => {
     const emails = (p.emails || [p.email]).filter(Boolean).map(lc);
-    const items = TEAMS.flatMap(t => (S.teams[t.key]?.items || []).filter(i => i.kind === "assign" && i.email && emails.includes(lc(i.email))).map(i => ({ ...i, teamName: t.name })));
+    const pname = lc(p.name).trim();
+    // A schedule row's email comes from resolving its Person-lookup column against the site's user
+    // list; when that lookup doesn't resolve (an older row, or a gap in the user list), the row's
+    // email comes back blank even though its own FullName text clearly names this leader. Fall back
+    // to an exact name match there instead of silently dropping the row.
+    const matches = i => (i.email && emails.includes(lc(i.email))) || (!i.email && i.fullName && lc(i.fullName).trim() === pname);
+    const items = TEAMS.flatMap(t => (S.teams[t.key]?.items || []).filter(i => i.kind === "assign" && matches(i)).map(i => ({ ...i, teamName: t.name })));
     const timeOff = TEAMS.flatMap(t => (S.teams[t.key]?.items || []).filter(i => i.date && lc(i.category) === "absent" &&
-      ((i.email && emails.includes(lc(i.email))) || (i.role && (PASTOR_EMAILS[i.role] || []).some(e => emails.includes(lc(e)))))).map(i => ({ ...i, teamName: t.name })));
+      (matches(i) || (i.role && (PASTOR_EMAILS[i.role] || []).some(e => emails.includes(lc(e)))))).map(i => ({ ...i, teamName: t.name })));
     return { p, items, timeOff };
   }).filter(x => x.items.length || x.timeOff.length);
 }
