@@ -8,6 +8,10 @@ function normalizeDisplayName(name) {
   const m = /^([^,]+),\s*(.+)$/.exec(s);
   return m ? `${m[2]} ${m[1]}`.replace(/\s+/g, " ").trim() : s;
 }
+// A handful of accounts need their displayed name corrected beyond what normalizeDisplayName can fix on
+// its own (e.g. a middle name nobody wants shown). Keyed by lowercase sign-in email.
+const DISPLAY_NAME_OVERRIDES = { "dbenton6@liberty.edu": "Denise Benton" };
+const applyDisplayNameOverride = (email, name) => DISPLAY_NAME_OVERRIDES[lc(email)] || name;
 const Rosters = {
   generation: 0, search: "", open: new Set(), data: {}, errors: {}, tasks: {}, identities: new Map(), photos: new Map(), extraEditors: {}, saving: false, profiles: {}, leadershipSettings: {}, profileDetailEvents: [], cardDetailEvents: [], aboutId: '', aboutEditing: false, aboutDraft: null, accessStates: {}, editingProfile: false, profileDraft: null, profileSaving: false, deleteKey: '', leadershipChanges: new Map(), demoLeadershipEvents: [],
   places: ["Productions", "Security", "Ushers & Altar Workers", "Worship & Arts", "Men", "Women", "Elders", "Deacons", "Production Coordinator", "Benevolence", "Shepherd’s Care", "Salvation Army", "Marriage", "Evangelism", "Young Adults", "Youth", "Children Ministry", "Young Acolytes", "Parking Lot", "Property Management", "Medical", "Prayer", "Online", "New Members", "Marketing", "Armor Bearers", "Soul Care", "Recovery", "Greeters", "Guest Services", "Servant’s Heart", "Visitors Reception"].sort((a,b) => a.localeCompare(b,'en',{sensitivity:'base'})),
@@ -127,7 +131,7 @@ const Rosters = {
       const rows = await API.all('/users?$select=id,displayName,givenName,mail,userPrincipalName&$filter=' + encodeURIComponent(`mail eq '${quoted}' or userPrincipalName eq '${quoted}'`));
       if (rows.length !== 1) throw new Error('No single Microsoft account matches this sign-in email.');
       const u = rows[0];
-      return { userId: u.id, principal: u.userPrincipalName, name: normalizeDisplayName(u.displayName), first: u.givenName || '', email, emails: [email, u.mail, u.userPrincipalName].filter(Boolean).map(lc) };
+      return { userId: u.id, principal: u.userPrincipalName, name: applyDisplayNameOverride(email, normalizeDisplayName(u.displayName)), first: u.givenName || '', email, emails: [email, u.mail, u.userPrincipalName].filter(Boolean).map(lc) };
     })().catch(e => { this.identities.delete(email); throw e; }));
     return this.identities.get(email);
   },
@@ -862,6 +866,7 @@ document.addEventListener('submit',async e => {
 
 // Search only the rosters already authorized for the current account.
 document.addEventListener('input', e => {
+  if (e.target.id === 'leader-abs-search'){ S.leaderAbsSearch = e.target.value; render(); return; }
   if (e.target.id !== 'roster-search') return;
   Rosters.search = e.target.value;
   render();

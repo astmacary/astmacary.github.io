@@ -369,7 +369,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
 <script src="/communications.js?v=108"></script>
 <script src="/push-config.js?v=95"></script>
 <script src="/push-client.js?v=96"></script>
-<script src="/rosters.js?v=83"></script>
+<script src="/rosters.js?v=84"></script>
 <script src="/announcement-sharing.js?v=47"></script>
 <script src="/attendance.js?v=4"></script>
 <script>
@@ -381,7 +381,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "193";   // bump together with CACHE in sw.js
+const APP_VERSION = "194";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -662,7 +662,8 @@ const API = {
   async all(path){ let out = [], next = path; while (next){ const j = await this.g(next); out = out.concat(j.value || []); next = j["@odata.nextLink"]; } return out; },
   async me(){
     const me = await this.g("/me?$select=id,displayName,mail,userPrincipalName");
-    return { id: me.id, name: normalizeDisplayName(me.displayName || this.account.name || ""), emails: [...new Set([me.mail, me.userPrincipalName, this.account.username].filter(Boolean).map(lc))] };
+    const meEmail = lc(me.mail || me.userPrincipalName || this.account.username || "");
+    return { id: me.id, name: applyDisplayNameOverride(meEmail, normalizeDisplayName(me.displayName || this.account.name || "")), emails: [...new Set([me.mail, me.userPrincipalName, this.account.username].filter(Boolean).map(lc))] };
   },
   async photo(){
     try { const r = await this.g("/me/photo/$value", { raw: true }); return URL.createObjectURL(await r.blob()); } catch(e){ return null; }
@@ -1509,7 +1510,13 @@ async function churchSave(){
         const t = TEAMS.find(x => x.key === k); if (!t || !isEditorOf(t)) continue;
         if (!DEMO) await API.announcementPush(t, { title, text: `${title} — ${fmtShort(date)}`, until: date }).catch(() => {});
       }
-      toast(`Added: ${title}, ${fmtShort(date)}`);
+      let pushNote = "";
+      if (f.push && !/^(no service|absent)$/i.test(title)){
+        const r = await teamsService(date, title, true);
+        pushNote = r.done.length ? ` · teams: ${r.done.join(", ")}` : " · every team already had it";
+        if (r.failed.length) pushNote += ` · couldn't add to ${r.failed.join(", ")}`;
+      }
+      toast(`Added: ${title}, ${fmtShort(date)}` + pushNote);
     } else {
       if (!DEMO) await API.churchUpdate(f.rowId, title, date);
       const i = S.church.items.find(x => x.rowId === f.rowId);
@@ -1520,20 +1527,13 @@ async function churchSave(){
   } catch(e){ toast("Couldn't save. " + e.message, true); }
   S.cal.busy = false; render();
 }
-/* ---------- Extra service for every team (Dec 1, 2026) ----------
-   e.g. a Sunday Evening service on Dec 6. "＋ Add Service for Every Team" adds it to the Church Calendar and writes one
-   blank "marker" row (date + Service Category, nothing else) to every team schedule this person can write to, skipping
+/* ---------- Extra service for every team (Dec 1, 2026; folded into the "Add Event" form Dec 3) ----------
+   e.g. a Sunday Evening service on Dec 6. Checking "Also add this as a service on every team's schedule" in
+   the Add Event form adds it to the Church Calendar (as that form already does) and writes one blank "marker"
+   row (date + Service Category, nothing else) to every team schedule this person can write to, skipping
    teams that already have that service that day. Each team app shows the marker as a second service on Edit Schedule
    (not as a card), where its admins add the people serving. Removing the church entry removes markers still left blank. */
-const SERVICE_CHOICES = ["Sunday Morning", "Sunday Evening", "Monday Night", "Tuesday Night", "Wednesday Night", "Thursday Night", "Friday Night", "Saturday"];
 const isBlankRow = i => !i.fullName && !i.role && !i.email && !i.guestName;
-function svcAddForm(k){
-  return `<section class="panel cform"><label>Service on ${esc(fmtShort(k))}<select data-field="svc">${SERVICE_CHOICES.map(c => `<option>${esc(c)}</option>`).join("")}<option value="__other">Other…</option></select></label>
-    <label class="svc-other" hidden>Service name<input type="text" data-field="svc-other" maxlength="60" placeholder="e.g. Christmas Eve Service"></label>
-    <span class="hint">Adds it to the Church Calendar and to every team's schedule, so each team can assign people for it.</span>
-    <div class="cform-acts"><button class="btn" data-act="svc-cancel" ${S.cal.busy ? "disabled" : ""}>Cancel</button>
-      <button class="btn primary" data-act="svc-save" ${S.cal.busy ? "disabled" : ""}>${S.cal.busy ? "Adding…" : "Add Service"}</button></div></section>`;
-}
 async function teamsService(date, cat, on){
   const done = [], failed = [];
   for (const t of TEAMS){
@@ -1554,24 +1554,6 @@ async function teamsService(date, cat, on){
     } catch(e){ failed.push(t.name); console.warn(t.name + ": couldn't update the service", e); }
   }
   return { done, failed };
-}
-async function svcSave(){
-  if (S.cal.busy) return;
-  const date = S.cal.sel, pick = document.querySelector('[data-field="svc"]')?.value || "";
-  const cat = (pick === "__other" ? (document.querySelector('[data-field="svc-other"]')?.value || "") : pick).trim().replace(/\s+/g, " ");
-  if (!cat){ toast("Choose or type the service first.", true); return; }
-  if (/^(no service|absent)$/i.test(cat)){ toast("That name can't be used for a service.", true); return; }
-  S.cal.busy = true; render();
-  try {
-    if (!(S.church.items || []).some(x => x.date === date && lc(x.title) === lc(cat))){
-      const e = DEMO ? { id: "church-" + Date.now(), rowId: "demo-" + Date.now(), date, title: cat } : await API.churchCreate(cat, date);
-      S.church.items = [...(S.church.items || []), e];
-    }
-    const r = await teamsService(date, cat, true);
-    S.cal.svcAsk = null; saveCache();
-    toast(`Added ${cat}, ${fmtShort(date)}` + (r.done.length ? ` · teams: ${r.done.join(", ")}` : " · every team already had it") + (r.failed.length ? ` · couldn't add to ${r.failed.join(", ")}` : ""), !!r.failed.length);
-  } catch(e){ toast("Couldn't add it. " + e.message, true); }
-  S.cal.busy = false; render();
 }
 async function churchRemove(rowId){
   if (S.cal.busy) return;
@@ -2192,9 +2174,10 @@ function leaderDashboard(){
       <div class="days">${dcCells}</div>
       <div style="margin-top:14px"><b>${esc(fmtDay(dc.sel))}</b>
         <div style="margin-top:4px">
-          ${dashRow("Leaders absent", selMissed.length ? esc(selMissed.map(p => p.name).join(", ")) : `<span class="hint">None</span>`)}
+          ${dashRow("Leaders absent", selMissed.length ? `<button type="button" class="btn sm" data-act="leader-abs-open" title="${esc(selMissed.map(p => p.name).join(", "))}">${selMissed.length}</button>` : `<span class="hint">None</span>`)}
           ${selCounts.length ? selCounts.map(r => dashRow(esc(r.service || "Church Count"), `<b>${r.count == null ? "—" : Number(r.count).toLocaleString()}</b>`)).join("") : dashRow("Church count", `<span class="hint">No count entered</span>`)}
           ${dashRow("Baptisms", `<span class="hint">Coming once the Deacons app is built</span>`)}
+          ${dashRow("New Membership", `<span class="hint">Coming once the new members app is built</span>`)}
         </div></div>
     </div>
     <div class="panel pad"><b>Church Count by Service</b>
@@ -2207,6 +2190,41 @@ function leaderDashboard(){
     <div class="panel pad" style="margin-top:12px"><b>Ministry Performance — Last 90 Days</b>
       ${perf.length ? perf.map(x => dashRow(esc(x.t.name), `${x.total ? Math.round(x.confirmed / x.total * 100) : 0}% confirmed <small>(${x.confirmed}/${x.total})</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">Nothing scheduled in the last 90 days.</p>`}
     </div></section>`;
+}
+// A leader's full-year absence picture: total absences, what % of their scheduled opportunities that is,
+// a breakdown by service category (skipping any category that's blank), and the actual dates. A date counts
+// against a category if they had an assign opportunity in that category that day and were absent that day
+// (a real decline in that category, or any Time Off day that happens to cover it).
+function leaderYearStats(x){
+  const today = todayKey(), yearStart = today.slice(0, 4) + "-01-01";
+  const allAbsentDates = personAbsenceDates(x, "all");
+  const dates = [...allAbsentDates].filter(d => d >= yearStart && d <= today).sort();
+  const yearItems = x.items.filter(i => i.date >= yearStart && i.date <= today);
+  const totalOpportunities = yearItems.length;
+  const pct = totalOpportunities ? Math.round(dates.length / totalOpportunities * 100) : null;
+  const catMap = {};
+  yearItems.forEach(i => { if (!i.category) return; (catMap[i.category] = catMap[i.category] || { total: 0, absent: 0 }).total++; });
+  yearItems.forEach(i => { if (i.category && allAbsentDates.has(i.date)) catMap[i.category].absent++; });
+  const categories = Object.keys(catMap).sort().map(c => ({ name: c, total: catMap[c].total, absent: catMap[c].absent, pct: catMap[c].total ? Math.round(catMap[c].absent / catMap[c].total * 100) : 0 }));
+  return { total: dates.length, totalOpportunities, pct, categories, dates };
+}
+function leaderAbsRow(p, s){
+  return `<section class="panel pad" style="margin-bottom:10px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><b>${esc(p.name)}</b><span>${s.total} total${s.pct != null ? ` · ${s.pct}% of scheduled services` : ""}</span></div>
+    ${s.categories.length ? `<div style="margin-top:6px">${s.categories.map(c => dashRow(esc(c.name), `${c.absent}/${c.total} <small>(${c.pct}% missed)</small>`)).join("")}</div>` : ""}
+    ${s.dates.length ? `<details style="margin-top:8px"><summary style="cursor:pointer">Dates (${s.dates.length})</summary><p class="hint" style="margin-top:6px">${s.dates.map(d => esc(fmtShort(d))).join(" · ")}</p></details>` : ""}
+  </section>`;
+}
+function viewLeaderAbsenceReport(){
+  const back = `<button class="back" data-act="leader-abs-back">${ICON.prev}Back</button>`;
+  if (!canViewLeaderDash()) return `<div class="page-h">${back}<h1 class="page">Leader Absences</h1></div><section class="panel pad"><p>You don't have this report.</p></section>`;
+  const curYear = todayKey().slice(0, 4);
+  const q = lc((S.leaderAbsSearch || "").trim());
+  const rows = leadershipWithItems().map(x => ({ p: x.p, stats: leaderYearStats(x) })).filter(r => r.stats.total > 0);
+  const filtered = (q ? rows.filter(r => lc(r.p.name).includes(q)) : rows).sort((a, b) => b.stats.total - a.stats.total);
+  return `<div class="page-h">${back}<h1 class="page">Leader Absences — ${curYear}</h1></div>
+    <div class="field" style="margin-bottom:10px"><input id="leader-abs-search" type="search" aria-label="Search by name" placeholder="Search by name" value="${esc(S.leaderAbsSearch || "")}" autocomplete="off"></div>
+    ${filtered.length ? filtered.map(r => leaderAbsRow(r.p, r.stats)).join("") : `<div class="empty">${rows.length ? "No one matches that search." : "No absences in " + curYear + "."}</div>`}`;
 }
 function teamDashboard(t){
   const today = todayKey(), monthStart = today.slice(0,7) + "-01";
@@ -2426,9 +2444,15 @@ async function abtCancel(id){
    team's own "Report Time Off" already writes for it, so it shows up wherever that team's own
    schedule/admin tools already look for an absence. */
 function myAbsenceProfiles(){
+  // Pastors only ever report an absence to Armor Bearers (so an Armor Bearer knows not to expect them),
+  // by role name -- pastors don't have a roster row of their own on any team.
+  const pastor = myPastor();
+  if (pastor) return abReady() ? [{ team: teamOf("armorbearers"), item: { fullName: pastor, email: "", personId: "", pastor } }] : [];
   const myEmails = new Set((S.me?.emails || []).map(lc));
   if (!myEmails.size) return [];
-  return TEAMS.map(t => {
+  // Ashley only ever reports to Productions, even though she's on several other rosters too.
+  const onlyProductions = isAshley();
+  return TEAMS.filter(t => !onlyProductions || t.key === "productions").map(t => {
     const item = (S.teams[t.key]?.items || []).find(i => i.kind === "profile" && !i.gone && i.email && myEmails.has(lc(i.email)));
     return item ? { team: t, item } : null;
   }).filter(Boolean);
@@ -2436,11 +2460,15 @@ function myAbsenceProfiles(){
 function viewMyAbsence(){
   const A = S.mya || (S.mya = { month: todayKey().slice(0, 7), sel: new Set(), notes: "" });
   const profiles = myAbsenceProfiles(), t = todayKey();
+  // Anyone who can submit time off for someone other than themselves (an Armor Bearers admin, or a
+  // pastor sending it for another pastor) still has that under the Armor Bearers Time Off tool --
+  // linked from here instead of a second button on the Calendar page.
+  const proxyLink = abWhoList().length > 1 ? `<p class="hint">Submitting for a pastor or another Armor Bearer? <button type="button" class="btn sm" data-act="abt-open">Armor Bearers Time Off</button></p>` : "";
   const head = `<div class="page-h"><button class="back" data-act="mya-back">${ICON.prev}Back</button></div><h1 class="page">My Absence</h1>`;
-  if (!profiles.length) return `${head}<div class="empty">You're not on a team roster yet.</div>`;
+  if (!profiles.length) return `${head}<div class="empty">You're not on a team roster yet.</div>${proxyLink}`;
   if (A.done) return `${head}<section class="panel pad"><b>Absence Submitted</b><p class="hint">${A.done.map(k => esc(fmtShort(k))).join(" · ")}</p>
     <p class="hint">Sent to: ${esc(profiles.map(p => p.team.name).join(", "))}</p>
-    <button class="btn" style="align-self:flex-start" data-act="mya-again">Submit More Dates</button></section>`;
+    <button class="btn" style="align-self:flex-start" data-act="mya-again">Submit More Dates</button></section>${proxyLink}`;
   const [y, mo] = A.month.split("-").map(Number), first = new Date(y, mo - 1, 1), daysIn = new Date(y, mo, 0).getDate();
   let cells = ""; for (let n = 0; n < first.getDay(); n++) cells += `<span class="day blank"></span>`;
   for (let d = 1; d <= daysIn; d++){ const k = `${A.month}-${pad(d)}`, past = k < t, on = A.sel.has(k);
@@ -2453,7 +2481,7 @@ function viewMyAbsence(){
       <div class="days">${cells}</div>
       <div class="chips">${picked.length ? picked.map(k => `<button type="button" class="chip" data-act="mya-pick" data-k="${k}" aria-label="Remove ${esc(fmtShort(k))}">${esc(fmtShort(k))} ×</button>`).join("") : `<span class="hint">No dates picked yet.</span>`}</div>
       <div class="field"><label for="mya-notes">Notes</label><textarea id="mya-notes" placeholder="Anything the schedule teams should know (optional).">${esc(A.notes || "")}</textarea></div>
-      <button class="btn primary" type="submit" ${busy || !picked.length ? "disabled" : ""}>${busy ? "Submitting…" : `Submit Absence${picked.length > 1 ? ` (${picked.length} days)` : ""}`}</button></form>`;
+      <button class="btn primary" type="submit" ${busy || !picked.length ? "disabled" : ""}>${busy ? "Submitting…" : `Submit Absence${picked.length > 1 ? ` (${picked.length} days)` : ""}`}</button></form>${proxyLink}`;
 }
 async function myAbsenceSubmit(){
   const A = S.mya; if (!A || S.myaBusy) return;
@@ -2486,8 +2514,9 @@ async function myAbsenceSubmit(){
         // Same as the Armor Bearers Time Off tool above, submitting for yourself.
         const col = site.col || {}, c = n => col[n] || n;
         for (const k of dates){
-          const fields = { [c("ServiceDate")]: k + "T12:00:00Z", [c("ServiceCategory")]: "Absent", [c("Status")]: "Unavailable", [c("ArchiveStatus")]: "Active", [c("SecurityName")]: item.fullName, Notes: html };
-          if (item.personId) fields[c("Name") + "LookupId"] = String(item.personId);
+          const fields = { [c("ServiceDate")]: k + "T12:00:00Z", [c("ServiceCategory")]: "Absent", [c("Status")]: "Unavailable", [c("ArchiveStatus")]: "Active", [c("SecurityName")]: item.pastor || item.fullName, Notes: html };
+          if (item.pastor) fields[c("Placement")] = item.pastor;
+          else if (item.personId) fields[c("Name") + "LookupId"] = String(item.personId);
           const r = await API.g(`/sites/${site.siteId}/lists/${site.listId}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fields }) });
           S.teams.armorbearers.items.push(...normalize(t, String(r.id), fields, {}, col).map(i => ({ ...i, email: item.email || "", personId: item.personId || "" })));
         }
@@ -2524,20 +2553,18 @@ function viewCalendar(){
   }
   const sel = S.cal.sel, dayList = (by[sel] || []).sort((a,b) => (a.team === "church" ? -1 : b.team === "church" ? 1 : a.team.localeCompare(b.team)));
   const label = first.toLocaleDateString(undefined, {month:"long", year:"numeric"});
-  const canEditChurch = isEditorOf(CHURCH_CAL);
+  const canEditChurch = isEditorOf(CHURCH_CAL), canAddChurchEvents = canEditChurch || isAnyPastor();
   const f = S.cal.form;
   return `<h1 class="page">My Calendar</h1>
     ${chips.length > 1 ? `<div class="chips" role="group" aria-label="Show calendars">${chips.map(t => `<button class="chip team team-pill${off.has(t.key) ? " off" : ""}" style="${tvars(t)}" data-act="filter" data-k="${t.key}" aria-pressed="${!off.has(t.key)}"><span class="dot"></span>${esc(t.name)}</button>`).join("")}</div>` : ""}
     <section class="panel cal"><div class="cal-head"><b>${esc(label)}</b><div class="cal-nav"><button class="btn sm" data-act="cal-today">Today</button><button class="iconbtn" data-act="month" data-d="-1" aria-label="Previous month">${ICON.prev}</button><button class="iconbtn" data-act="month" data-d="1" aria-label="Next month">${ICON.next}</button></div></div>
       <div class="dow" aria-hidden="true"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
       <div class="days">${cells}</div></section>
-    <section class="sec"><div class="sec-head"><h2>${esc(fmtDay(sel))}</h2>${myAbsenceProfiles().length || abWhoList().length || canEditChurch ? `<div class="acts">
-        ${myAbsenceProfiles().length ? `<button class="iconbtn sm" data-act="mya-open" aria-label="Report My Absence" title="Report My Absence">${ICON_AWAY}</button>` : ""}
-        ${abWhoList().length ? `<button class="iconbtn sm" data-act="abt-open" aria-label="Armor Bearers Time Off" title="Armor Bearers Time Off">${ICON_AWAY}</button>` : ""}
-        ${canEditChurch ? `<button class="iconbtn sm" data-act="church-add" aria-label="Add a church event">${ICON.plus}</button>
+    <section class="sec"><div class="sec-head"><h2>${esc(fmtDay(sel))}</h2>${myAbsenceProfiles().length || abWhoList().length || canAddChurchEvents ? `<div class="acts">
+        ${myAbsenceProfiles().length || abWhoList().length ? `<button class="iconbtn sm" data-act="mya-open" aria-label="Report My Absence" title="Report My Absence">${ICON_AWAY}</button>` : ""}
+        ${canAddChurchEvents ? `<button class="iconbtn sm" data-act="church-add" aria-label="Add an event">${ICON.plus}</button>
         <button class="iconbtn sm danger" data-act="church-noservice" aria-label="Mark no service this day">${ICON.ban}</button>` : ""}</div>` : ""}</div>
       ${f ? churchForm(f) : ""}
-      ${canEditChurch && !f ? (S.cal.svcAsk === sel ? svcAddForm(sel) : `<button class="btn svc-add-btn" data-act="svc-ask">＋ Add Service for Every Team</button>`) : ""}
       <div class="panel">${dayList.length ? dayList.map(i => i.team === "church" ? churchRow(i, canEditChurch) : MINISTRIES.some(x => x.key === i.team) ? ministryRow(i) : itemRow(i, false)).join("") : `<div class="empty">No events scheduled.</div>`}</div>
       <p class="hint">${canEditChurch ? "Shows your own assignments on every team, plus the Church calendar." : "Shows your own assignments on every team."} Each team's Calendar shows the whole team.</p></section>`;
 }
@@ -2590,10 +2617,12 @@ function annDraftSave(){
   if (ed) S.annDraft.eventDate = ed.value;
 }
 function churchForm(f){
-  const teams = sendableTeams();
+  const teams = sendableTeams(), canPush = isEditorOf(CHURCH_CAL) || isAnyPastor();
   return `<section class="panel cform">
     <label>Title<input type="text" data-field="title" value="${esc(f.title || "")}" placeholder="Event title" maxlength="120"></label>
     <label>Date<input type="date" data-field="date" value="${esc(f.date || "")}"></label>
+    ${f.mode === "add" && canPush ? `<label style="display:flex;align-items:center;gap:8px;font-weight:normal"><input type="checkbox" data-act="church-push-toggle" ${f.push ? "checked" : ""}> Also add this as a service on every team's schedule</label>
+    <span class="hint" style="margin-top:-6px">Adds it to every team's schedule too, so each team can assign people for it.</span>` : ""}
     ${f.mode === "add" && teams.length ? `<span class="hint" style="font-weight:600">Send to</span>
     <div class="chiprow">${teams.map(t => `<button type="button" class="chipcheck team team-pill" style="${tvars(t)}" data-act="church-target" data-k="${t.key}" aria-pressed="${f.targets.includes(t.key)}"><span class="dot" aria-hidden="true"></span>${esc(t.name)}</button>`).join("")}</div>` : ""}
     <div class="cform-acts"><button class="btn" data-act="church-cancel" ${S.cal.busy ? "disabled" : ""}>Cancel</button>
@@ -2709,6 +2738,7 @@ Attendance.init({ g: (p, o) => API.g(p, o), render: () => { if (S.view === "atte
 function viewAttendance(){ return `<div class="page-h"><button class="back" data-act="tab" data-view="home">${ICON.prev}Back</button></div><h1 class="page">Church Attendance</h1>${Attendance.view()}`; }
 function render(){
   const rosterSearchFocus = document.activeElement?.id === "roster-search" ? document.activeElement.selectionStart : null;
+  const leaderAbsSearchFocus = document.activeElement?.id === "leader-abs-search" ? document.activeElement.selectionStart : null;
   const app = $("#app");
   const n = S.phase === "ready" ? totalPending() : 0;
   const themeBtn = `<button class="iconbtn" data-act="theme" aria-label="Switch to ${isDark() ? "light" : "dark"} mode">${isDark() ? ICON.sun : ICON.moon}</button>`;
@@ -2729,12 +2759,13 @@ function render(){
     return;
   }
   const tabsArr = tabsList();
-  const body = S.view === "attendance" ? viewAttendance() : S.view === "ab-timeoff" ? viewAbTimeOff() : S.view === "my-absence" ? viewMyAbsence() : S.view === "church-event" ? viewChurchEventInfo() : (S.view === "announcements" && SHOW_ANNOUNCEMENTS) ? viewAnnouncements() : S.view === "calendar" ? viewCalendar() : (S.view === "giving" && SHOW_GIVING) ? viewGiving()
+  const body = S.view === "attendance" ? viewAttendance() : S.view === "ab-timeoff" ? viewAbTimeOff() : S.view === "my-absence" ? viewMyAbsence() : S.view === "leader-abs" ? viewLeaderAbsenceReport() : S.view === "church-event" ? viewChurchEventInfo() : (S.view === "announcements" && SHOW_ANNOUNCEMENTS) ? viewAnnouncements() : S.view === "calendar" ? viewCalendar() : (S.view === "giving" && SHOW_GIVING) ? viewGiving()
     : S.view === "install" ? viewInstall() : S.view === "leader-about" ? Rosters.aboutView() : S.view === "messages" ? Comm.view() : S.view === "teams" ? viewTeams() : S.view === "dashboards" ? viewDashboards() : S.view === "profile" ? viewProfile() : viewHome();
   const tabs = `<nav class="tabs" aria-label="Main"><div class="wrap" style="grid-template-columns:repeat(${tabsArr.length},minmax(0,1fr))">${tabsArr.map(([v, l, ic]) =>
     `<button data-act="tab" data-view="${v}"${(S.view === "leader-about" ? "teams" : S.view) === v ? ' aria-current="page"' : ""}>${ic}<span class="tab-label">${l}</span>${v === "messages" && Comm.totalUnread() ? `<span class="count" aria-label="${Comm.totalUnread()} unread messages">${Comm.totalUnread()}</span>` : ""}${v === "home" && n ? `<span class="count" aria-hidden="true">${n}</span>` : ""}</button>`).join("")}</div></nav>`;
   app.innerHTML = header + `<main><div class="wrap${S.view === "calendar" ? " calendar-wrap" : ""}">${S.imp && S.view !== "profile" ? impBanner() : ""}${body}</div></main>` + tabs + AnnShare.modal();
   if (rosterSearchFocus !== null && S.view === "teams") { const input = document.getElementById("roster-search"); input?.focus({preventScroll:true}); input?.setSelectionRange(rosterSearchFocus,rosterSearchFocus); }
+  if (leaderAbsSearchFocus !== null && S.view === "leader-abs") { const input = document.getElementById("leader-abs-search"); input?.focus({preventScroll:true}); input?.setSelectionRange(leaderAbsSearchFocus,leaderAbsSearchFocus); }
   hydrateFlyers(); hydrateUserPics(); hydratePastorPics(); if (["teams","leader-about"].includes(S.view)) Rosters.hydrate();
 }
 function hydrateFlyers(){
@@ -2775,6 +2806,8 @@ document.addEventListener("click", async e => {
   if (act === "att-open"){ Attendance.editId = null; Attendance.load(true); S.view = "attendance"; render(); window.scrollTo(0, 0); return; }
   if (act === "dash-open"){ if (!Attendance.rows) Attendance.load(); S.view = "dashboards"; try { sessionStorage.setItem("rci-serve:view", S.view); } catch(_){} render(); window.scrollTo(0, 0); return; }
   if (act === "dash-back"){ S.view = "home"; try { sessionStorage.setItem("rci-serve:view", S.view); } catch(_){} render(); window.scrollTo(0, 0); return; }
+  if (act === "leader-abs-open"){ S.view = "leader-abs"; try { sessionStorage.setItem("rci-serve:view", S.view); } catch(_){} render(); window.scrollTo(0, 0); return; }
+  if (act === "leader-abs-back"){ S.view = "dashboards"; try { sessionStorage.setItem("rci-serve:view", S.view); } catch(_){} render(); window.scrollTo(0, 0); return; }
   if (act === "dash-day"){ dashCalInit().sel = b.dataset.k; render(); return; }
   if (act === "dash-month"){ const dc = dashCalInit(), [y, m] = dc.month.split("-").map(Number), d = new Date(y, m - 1 + Number(b.dataset.d), 1); dc.month = keyOf(d).slice(0, 7); render(); return; }
   if (act === "dash-cal-today"){ const dc = dashCalInit(); dc.sel = todayKey(); dc.month = todayKey().slice(0, 7); render(); return; }
@@ -2849,10 +2882,7 @@ document.addEventListener("click", async e => {
   else if (act === "payroll-day-toggle"){ const k = b.dataset.k; S.payrollDayOff.has(k) ? S.payrollDayOff.delete(k) : S.payrollDayOff.add(k); saveFilter("payroll-day", S.payrollDayOff); render(); }
   else if (act === "flyer-open"){ if (b.dataset.url) openLightbox(b.dataset.url, b.querySelector("img")?.alt); }
   else if (act === "flyer-toggle"){ toggleFlyerCollapsed(b.dataset.flyerId); render(); }
-  else if (act === "svc-ask"){ S.cal.svcAsk = S.cal.sel; S.cal.form = null; render(); }
-  else if (act === "svc-cancel"){ S.cal.svcAsk = null; render(); }
-  else if (act === "svc-save") svcSave();
-  else if (act === "church-add"){ S.cal.form = { mode: "add", rowId: null, title: "", date: S.cal.sel || todayKey(), targets: [] }; render(); document.querySelector('[data-field="title"]')?.focus(); }
+  else if (act === "church-add"){ S.cal.form = { mode: "add", rowId: null, title: "", date: S.cal.sel || todayKey(), targets: [], push: false }; render(); document.querySelector('[data-field="title"]')?.focus(); }
   else if (act === "church-edit"){
     const date = b.dataset.date || S.cal.sel;
     S.cal.form = { mode: "edit", rowId: b.dataset.id, title: b.dataset.title || "", date, targets: [] };
@@ -2862,6 +2892,12 @@ document.addEventListener("click", async e => {
   }
   else if (act === "church-cancel"){ S.cal.form = null; render(); }
   else if (act === "church-save") churchSave();
+  else if (act === "church-push-toggle"){
+    const f = S.cal.form; if (!f) return;
+    f.title = document.querySelector('[data-field="title"]')?.value ?? f.title;
+    f.date = document.querySelector('[data-field="date"]')?.value ?? f.date;
+    f.push = b.checked; render();
+  }
   else if (act === "church-target"){
     const k = b.dataset.k, f = S.cal.form; if (!f) return;
     f.title = document.querySelector('[data-field="title"]')?.value ?? f.title;
@@ -2943,7 +2979,6 @@ document.addEventListener("click", async e => {
   }
 });
 document.addEventListener("change", e => {
-  if (e.target.dataset?.field === "svc"){ const o = document.querySelector(".svc-other"); if (o){ o.hidden = e.target.value !== "__other"; if (!o.hidden) o.querySelector("input")?.focus(); } return; }
   if (e.target.id === "abt-who"){ S.abt.who = e.target.value; S.abt.sel = new Set(); S.abtConfirm = null; S.abt.done = null; render(); return; }
   if (e.target.id === "imp-person-select"){ S.impPersonPick = e.target.value; render(); }
   if (e.target.id === "dash-cat"){ S.dashCategory = e.target.value; render(); }
