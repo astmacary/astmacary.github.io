@@ -287,6 +287,7 @@ button.row.row-clickable:hover{background:var(--surface-2)}
 .chart-toggle .chip{padding:4px 10px;font-size:11px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2);cursor:pointer;color:var(--fg)}
 .chart-toggle .chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .dash-abs-names{display:flex;flex-wrap:wrap;gap:6px 8px;margin:6px 0 2px}
+.dash-select{width:auto;max-width:180px;min-height:38px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-family:var(--body);font-size:14px;color:var(--fg)}
 .dash-team-details summary{list-style:none;cursor:pointer}
 .dash-team-details summary::-webkit-details-marker{display:none}
 .dash-team-details[open] summary .roster-chevron svg{transform:rotate(180deg)}
@@ -390,7 +391,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
 <script src="/communications.js?v=108"></script>
 <script src="/push-config.js?v=95"></script>
 <script src="/push-client.js?v=96"></script>
-<script src="/rosters.js?v=84"></script>
+<script src="/rosters.js?v=85"></script>
 <script src="/announcement-sharing.js?v=47"></script>
 <script src="/attendance.js?v=4"></script>
 <script>
@@ -402,7 +403,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "197";   // bump together with CACHE in sw.js
+const APP_VERSION = "198";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -1746,8 +1747,13 @@ function servedRow(i){
 }
 function weekCue(i){
   const t = teamOf(i.team), today = i.date === todayKey();
+  // Armor Bearers: show who they're serving that date (the pastor/guest), with an avatar, same as the
+  // Today card already does — i.role holds the pastor's name (or a guest category) for this team.
+  const servingWho = i.team === "armorbearers" && i.role
+    ? `<span class="served-who">${AB_GUESTS.includes(i.role) ? userPic(pastorPicEmail(i.role), i.guestName || i.role) : pastorPic(i.role, i.role)}<b>${esc(abRole(i) || "Serving")}</b></span>`
+    : `<b>${esc(i.role || "Position")}</b>`;
   return `<div class="row team" style="${tvars(t)}"><span class="bar"></span>
-    <div class="info"><span class="tlabel">${esc(t.name)}</span><b>${esc(i.role || "Position")}</b><small>${esc(fmtShort(i.date))}${i.category ? " · " + esc(i.category) : ""}${i.call ? " · Call Time " + esc(i.call) : ""}</small></div>
+    <div class="info"><span class="tlabel">${esc(t.name)}</span>${servingWho}<small>${esc(fmtShort(i.date))}${i.category ? " · " + esc(i.category) : ""}${i.call ? " · Call Time " + esc(i.call) : ""}</small></div>
     <div class="row-right">${statusPill(i, today)}${teamActs(t)}</div></div>`;
 }
 /* Payroll role overrides — these people always show under one fixed title, even when the specific
@@ -1774,9 +1780,10 @@ function churchRow(i, editable){
   return `<div class="row team${hasInfo ? " row-clickable" : ""}" style="${style}"${hasInfo ? ` data-act="church-event-info" data-id="${esc(i.rowId)}" data-date="${esc(i.date)}" role="button" tabindex="0" aria-label="View details for ${esc(i.title || "Event")}"` : ""}><span class="bar"></span>
     ${noService ? `<span style="display:grid;place-items:center;width:28px;height:28px;color:var(--stop);flex:none">${ICON.ban}</span>` : ""}
     <div class="info"><span class="tlabel">${!noService && (i.notes || i.flyer) ? `<span class="tlabel-ic" aria-hidden="true" title="Announcement">${ICON.bullhorn}</span>` : ""}Church</span><b>${esc(i.title || "Event")}</b><small>${esc(fmtShort(i.date))}</small></div>
-    ${editable ? `<div class="row-acts">
-      <button class="iconbtn sm" data-act="church-edit" data-id="${esc(i.rowId)}" data-date="${esc(i.date)}" data-title="${esc(i.title)}" aria-label="Edit">${ICON.edit}</button>
-      <button class="iconbtn sm" data-act="church-delete" data-id="${esc(i.rowId)}" aria-label="Delete">${ICON.trash}</button></div>` : ""}</div>`;
+    ${editable || (!noService && Rosters.isLeadershipMember()) ? `<div class="row-acts">
+      ${!noService && Rosters.isLeadershipMember() ? `<button class="iconbtn sm" data-act="church-event-info" data-id="${esc(i.rowId)}" data-date="${esc(i.date)}" aria-label="Service Notes for ${esc(fmtShort(i.date))}" title="Service Notes">${ICON.notes}</button>` : ""}
+      ${editable ? `<button class="iconbtn sm" data-act="church-edit" data-id="${esc(i.rowId)}" data-date="${esc(i.date)}" data-title="${esc(i.title)}" aria-label="Edit">${ICON.edit}</button>
+      <button class="iconbtn sm" data-act="church-delete" data-id="${esc(i.rowId)}" aria-label="Delete">${ICON.trash}</button>` : ""}</div>` : ""}</div>`;
 }
 /* The announcement info behind a Church Calendar event (flyer + public text) — open to everyone, same
    audience as the Announcements shown on Home. RCI Leaders additionally see a private Service Notes
@@ -2187,8 +2194,13 @@ function leaderDashboard(){
     const rows = (Attendance.rows || []).filter(r => r.service === c); // already sorted newest-first
     const last = rows[0];
     const sum = (from) => rows.filter(r => r.date >= from && r.date <= today && r.count != null).reduce((s,r) => s + Number(r.count), 0);
-    return { c, last, month: sum(monthStart), year: sum(yearStart) };
-  });
+    const counted = rows.filter(r => r.count != null);
+    const avg = counted.length ? Math.round(counted.reduce((s,r) => s + Number(r.count), 0) / counted.length) : null;
+    return { c, last, avg, month: sum(monthStart), year: sum(yearStart) };
+  }).sort((a,b) => serviceSortKey(a.c)[0] - serviceSortKey(b.c)[0] || serviceSortKey(a.c)[1] - serviceSortKey(b.c)[1]);
+  // The most recent date with any attendance recorded, and the combined count across every service held that day.
+  const lastCountedDate = (Attendance.rows || []).reduce((m,r) => r.count != null && r.date > m ? r.date : m, "");
+  const lastDateTotal = lastCountedDate ? (Attendance.rows || []).filter(r => r.date === lastCountedDate && r.count != null).reduce((s,r) => s + Number(r.count), 0) : null;
 
   // A day counts as having a service scheduled if the church calendar has anything on it besides "No Service".
   const scheduledDates = new Set((S.church.items || []).filter(e => lc(e.title) !== "no service").map(e => e.date));
@@ -2231,13 +2243,15 @@ function leaderDashboard(){
         </div>` : `<p class="hint">No service scheduled ${esc(fmtDay(dc.sel))}.</p>`}
     </section>
     <section class="sec" style="margin:0 0 12px"><h2 class="section-label">Church Attendance Report</h2>
-      <div class="panel pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><b>Counts by Service</b>${churchByCat.length ? chartToggle("churchCount") : ""}</div>
-        ${churchByCat.length ? renderChart("churchCount", churchByCat.map(x => ({ label: x.c, value: x.last && x.last.count != null ? Number(x.last.count) : 0 }))) : ""}
-        ${churchByCat.length ? churchByCat.map(x => dashRow(esc(x.c), `Last: <b>${x.last && x.last.count != null ? Number(x.last.count).toLocaleString() : "—"}</b>${x.last ? ` <small>(${esc(Attendance.fmt(x.last.date))})</small>` : ""}<br><small>This month: ${x.month.toLocaleString()} · ${curYear}: ${x.year.toLocaleString()}</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
+      <div class="panel pad">
+        ${lastCountedDate ? dashRow(`Total — ${esc(Attendance.fmt(lastCountedDate))}`, `<b>${lastDateTotal.toLocaleString()}</b>`) : ""}
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;${lastCountedDate ? "margin-top:10px" : ""}"><b>Average by Service</b>${churchByCat.length ? chartToggle("churchCount") : ""}</div>
+        ${churchByCat.length ? renderChart("churchCount", churchByCat.map(x => ({ label: x.c, value: x.avg || 0 }))) : ""}
+        ${churchByCat.length ? churchByCat.map(x => dashRow(esc(x.c), `Avg: <b>${x.avg == null ? "—" : x.avg.toLocaleString()}</b><br><small>Last: ${x.last && x.last.count != null ? Number(x.last.count).toLocaleString() : "—"}${x.last ? ` (${esc(Attendance.fmt(x.last.date))})` : ""}</small><br><small>This month: ${x.month.toLocaleString()} · ${curYear}: ${x.year.toLocaleString()}</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
       </div>
       <div class="panel pad" style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><b>Leader Absences — ${curYear}</b><button type="button" class="linkbtn" style="margin:0" data-act="leader-abs-open">Full report →</button></div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0">
-          ${cats.length ? `<select id="dash-cat" style="width:auto;max-width:180px">${["all", ...sortedCats].map(c => `<option value="${esc(c)}" ${sel === c ? "selected" : ""}>${c === "all" ? "All services" : esc(c)}</option>`).join("")}</select>` : "<span></span>"}
+          ${cats.length ? `<select id="dash-cat" class="dash-select">${["all", ...sortedCats].map(c => `<option value="${esc(c)}" ${sel === c ? "selected" : ""}>${c === "all" ? "All services" : esc(c)}</option>`).join("")}</select>` : "<span></span>"}
           ${absenceRows.length ? chartToggle("leaderAbs") : ""}
         </div>
         ${absenceRows.length ? renderChart("leaderAbs", absenceRows.map(r => ({ label: r.p.name, value: r.total }))) : `<p class="hint" style="margin:6px 0 0">No absences in ${curYear}.</p>`}
