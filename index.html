@@ -402,6 +402,25 @@ nav.tabs .count{position:absolute;top:0;left:calc(50% + 6px);min-width:18px;heig
 .ann-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.ann-destinations .chipcheck:disabled{opacity:.55}.ann-share-preview{white-space:pre-wrap;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);max-height:35vh;overflow:auto}
 
 button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:17px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-size:12.5px;font-weight:600;white-space:normal}button.team-pill[aria-pressed="true"],.comm button.team-pill[aria-pressed="true"]{background:var(--surface);border-color:var(--line);color:var(--fg);opacity:1}button.team-pill[aria-pressed="false"],.comm button.team-pill[aria-pressed="false"]{opacity:.45}button.team-pill .dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--t)}button.team-pill[aria-pressed="false"] .dot{background:transparent;border:1.5px solid var(--t)}button.team-pill:disabled{opacity:.4}.share-app{display:inline-flex;align-items:center;gap:6px;border-color:var(--accent);color:var(--accent);font-weight:700}.share-app svg{width:16px;height:16px}
+.ma{padding:14px 16px;margin-top:12px}
+.ma-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}.ma-h span{color:var(--muted);font-size:14px}
+.ma-hint{margin:8px 0 0;color:var(--muted);font-size:14px}
+.ma-charts{display:flex;gap:16px;align-items:center;margin-top:10px}
+.ma-bars{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.ma-bar-row{display:grid;grid-template-columns:minmax(0,1.1fr) 1.4fr auto;gap:8px;align-items:center;font-size:13px}
+.ma-bar-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ma-track{position:relative;height:10px;border-radius:99px;background:var(--line)}
+.ma-sched{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.ma-fill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--accent);z-index:1}
+.ma-bar-val{font-variant-numeric:tabular-nums;color:var(--muted)}
+.ma-pie{flex:0 0 112px;display:flex;flex-direction:column;align-items:center;gap:6px}.ma-pie svg{width:112px;height:112px}
+.ma-legend{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--muted)}.ma-leg i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px}
+@media (max-width:420px){.ma-charts{flex-direction:column;align-items:stretch}.ma-pie{flex-direction:row;justify-content:center;gap:12px}.ma-pie svg{width:96px;height:96px}}
+.ma-sub{margin:14px 0 2px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.ma-det{border-bottom:1px solid var(--line);padding:8px 0}.ma-det:last-child{border-bottom:0}
+.ma-det summary{display:flex;justify-content:space-between;gap:10px;cursor:pointer;list-style:none;font-weight:600}.ma-det summary::-webkit-details-marker{display:none}
+.ma-det ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:14px}.ma-det li{display:flex;justify-content:space-between;gap:10px}
+.ma-det li > span:first-child{white-space:nowrap}.ma-why{color:var(--muted);text-align:right}
 </style>
 </head>
 <body>
@@ -422,7 +441,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "205";   // bump together with CACHE in sw.js
+const APP_VERSION = "206";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -2856,6 +2875,62 @@ function viewTeams(){ return Rosters.view(); }
 const pastorRoleFor = email => Object.keys(PASTOR_EMAILS).find(k => PASTOR_EMAILS[k].map(lc).includes(lc(email || "")));
 const ASHLEY_EMAIL = "ashley.stmacary@therampchurch.com";
 
+/* ---------- My Absences (Dec 3, 2026) ----------
+   On My Profile: this person's own absences for the current year (Jan 1 – today) as one panel: a bar chart
+   (each service type: days missed / days scheduled), a pie chart (share of absences by service type) and the full
+   details (each service type opens to its dates). An absence is a Time Off / Absent row of theirs, or an assignment
+   they declined. "Scheduled" = days they were on the schedule or absent, per service type. */
+function myAbsRender(d){
+  const pal = ["#6FA4E0", "#EB9393", "#B8B8BE", "#F0A46C", "#6CC69C", "#B9A1EA", "#D2B07C"];
+  const head = `<div class="ma-h"><b>My Absences — ${d.year}</b>${d.days ? `<span>${d.total} ${d.total === 1 ? "absence" : "absences"} · ${d.pct}% of ${d.days} scheduled ${d.days === 1 ? "day" : "days"}</span>` : ""}</div>`;
+  if (!d.days) return `<section class="panel ma">${head}<p class="ma-hint">Nothing on the schedule for you yet this year.</p></section>`;
+  if (!d.total) return `<section class="panel ma">${head}<p class="ma-hint">No absences this year. Thank you for serving! 🙌</p></section>`;
+  const cats = d.cats, max = Math.max(1, ...cats.map(c => c.total));
+  const bars = `<div class="ma-bars">${cats.map(c => `<div class="ma-bar-row"><span class="ma-bar-label">${esc(c.name)}</span><span class="ma-track"><span class="ma-fill" style="width:${c.absent ? Math.max(3, Math.round(c.absent / max * 100)) : 0}%"></span><span class="ma-sched" style="width:${Math.round(c.total / max * 100)}%"></span></span><span class="ma-bar-val">${c.absent}/${c.total}</span></div>`).join("")}</div>`;
+  const pieCats = cats.filter(c => c.absent), sum = pieCats.reduce((s, c) => s + c.absent, 0);
+  let acc = 0; const xy = f => [50 + 45 * Math.sin(2 * Math.PI * f), 50 - 45 * Math.cos(2 * Math.PI * f)];
+  const slices = pieCats.map((c, n) => { const a = acc / sum, b = (acc += c.absent) / sum, col = pal[n % pal.length];
+    if (b - a >= 0.9999) return `<circle cx="50" cy="50" r="45" fill="${col}"></circle>`;
+    const [x1, y1] = xy(a), [x2, y2] = xy(b); return `<path d="M50,50 L${x1.toFixed(2)},${y1.toFixed(2)} A45,45 0 ${b - a > 0.5 ? 1 : 0} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${col}"></path>`; }).join("");
+  const legend = pieCats.map((c, n) => `<span class="ma-leg"><i style="background:${pal[n % pal.length]}"></i>${esc(c.name)}: ${c.absent} (${Math.round(c.absent / sum * 100)}%)</span>`).join("");
+  const pie = `<div class="ma-pie"><svg viewBox="0 0 100 100" role="img" aria-label="Share of absences by service">${slices}</svg><div class="ma-legend">${legend}</div></div>`;
+  const details = cats.filter(c => c.absent).map(c => `<details class="ma-det"><summary><span>${esc(c.name)}</span><span>${c.absent}/${c.total} <small>(${Math.round(c.absent / c.total * 100)}%)</small></span></summary>
+      <ul>${c.dates.map(x => `<li><span>${esc(fmtShort(x.date))}</span><span class="ma-why">${esc(x.why)}${x.team ? ` · ${esc(x.team)}` : ""}</span></li>`).join("")}</ul></details>`).join("");
+  return `<section class="panel ma">${head}<div class="ma-charts">${bars}${pie}</div><div class="ma-sub">Full report</div>${details}</section>`;
+}
+// Shared by the data builders: rows = [{date, cat, absent, why, team}] → per-service-type stats.
+function myAbsStats(rows){
+  const year = todayKey().slice(0, 4), byCat = {};
+  for (const r of rows){
+    const c = byCat[r.cat] = byCat[r.cat] || { name: r.cat, days: new Map() };
+    const prev = c.days.get(r.date); if (!prev || (r.absent && !prev.absent)) c.days.set(r.date, r);
+  }
+  const cats = Object.values(byCat).map(c => { const all = [...c.days.values()], miss = all.filter(r => r.absent).sort((a, b) => b.date.localeCompare(a.date));
+    return { name: c.name, total: all.length, absent: miss.length, dates: miss }; })
+    .sort((a, b) => b.absent - a.absent || b.total - a.total || a.name.localeCompare(b.name));
+  const allDays = new Set(rows.map(r => r.date)), absDays = new Set(rows.filter(r => r.absent).map(r => r.date));
+  return { year, cats, days: allDays.size, total: absDays.size, pct: allDays.size ? Math.round(absDays.size / allDays.size * 100) : 0 };
+}
+function myAbsData(){
+  const today = todayKey(), y0 = today.slice(0, 4) + "-01-01";
+  const emails = (S.me.emails || []).map(lc), name = lc(S.me.name || "").trim();
+  const pr = typeof myPastor === "function" ? myPastor() : "";
+  const me = i => (i.email && emails.includes(lc(i.email))) || (!i.email && i.fullName && lc(i.fullName).trim() === name);
+  const notSvc = c => !c || /^(absent|no service|time off)$/i.test(c.trim()) || /birthday|coordinator/i.test(c);
+  const rows = [];
+  for (const t of TEAMS){
+    const items = S.teams[t.key]?.items || [];
+    const mineRows = items.filter(i => i.date && i.date >= y0 && i.date <= today && i.kind !== "profile");
+    for (const i of mineRows){ if (!me(i) || i.kind !== "assign" || notSvc(i.category) || (!i.fullName && !i.role)) continue;
+      rows.push({ date: i.date, cat: i.category.trim(), absent: !!i.declined, why: i.declined ? "Declined" + (i.role ? " " + i.role : "") : "", team: t.name }); }
+    for (const i of mineRows){ if (lc(i.category) !== "absent" || !(me(i) || (pr && i.role === pr))) continue;
+      const cats = [...new Set(rows.filter(r => r.date === i.date && r.team === t.name).map(r => r.cat))];
+      const dayCat = ((items.find(x => x.date === i.date && !notSvc(x.category)) || {}).category || "").trim();
+      (cats.length ? cats : [dayCat].filter(Boolean)).forEach(c => rows.push({ date: i.date, cat: c, absent: true, why: "Time Off", team: t.name })); }
+  }
+  return myAbsStats(rows);
+}
+function myAbsencesPanel(){ try { return myAbsRender(myAbsData()); } catch(e){ console.warn("My Absences", e); return ""; } }
 function viewProfile(){
   const profile = Rosters.ownProfile();
   if (!Rosters.data.leadership && !Rosters.tasks.leadership && !Rosters.errors.leadership) void Rosters.load('leadership');
@@ -2868,6 +2943,7 @@ function viewProfile(){
     ${Rosters.profileEditor()}
     ${Push.panel()}
     ${badgeAsk()}
+    ${myAbsencesPanel()}
     <section class="panel">
       ${DEMO ? "" : `<button class="setrow" data-act="signout" style="color:var(--bad)"><span>Sign out</span></button>`}
     </section>`;
