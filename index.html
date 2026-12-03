@@ -278,7 +278,22 @@ button.row.row-clickable:hover{background:var(--surface-2)}
 .day .dots i.cal-noservice{width:9px;height:9px;margin-top:-1.5px;border-radius:0;background:none;color:var(--stop)}
 .day .dots i.cal-noservice svg{display:block;width:100%;height:100%}
 .day.sel .dots i.cal-noservice{box-shadow:none;color:#FFFFFF}
+.day .dots i.abs-count{width:auto;height:auto;border-radius:0;background:none;color:var(--stop);font-size:8px;font-weight:800;font-style:normal;line-height:1;margin-top:-3px}
+.day.sel .dots i.abs-count{color:#FFFFFF}
 .day.blank{visibility:hidden}
+.chart-toggle{display:flex;gap:4px}
+.chart-toggle .chip{padding:4px 10px;font-size:11px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2);cursor:pointer;color:var(--fg)}
+.chart-toggle .chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.chart-bars{margin:10px 0}
+.chart-bar-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.chart-bar-label{flex:0 0 110px;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chart-bar-track{flex:1;height:10px;border-radius:5px;background:var(--surface-2);overflow:hidden}
+.chart-bar-fill{height:100%;background:var(--accent);border-radius:5px}
+.chart-bar-val{flex:0 0 auto;font-size:12px;font-weight:700;min-width:34px;text-align:right}
+.chart-pie{width:140px;height:140px;display:block;margin:6px auto}
+.chart-legend{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:6px;font-size:12px}
+.chart-legend-item{display:flex;align-items:center;gap:5px}
+.chart-legend-item i{width:9px;height:9px;border-radius:2px;display:inline-block;font-style:normal}
 
 /* teams list + profile */
 .tcard{position:relative;display:flex;align-items:center;gap:12px;padding:14px;text-decoration:none;color:var(--fg)}
@@ -381,7 +396,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "194";   // bump together with CACHE in sw.js
+const APP_VERSION = "195";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -1865,7 +1880,7 @@ const abRole = i => AB_GUESTS.includes(i.role) && i.guestName ? `${i.role}: ${i.
 /* Which Assigned To pastor is the signed-in person. Listed emails win; otherwise every word of the
    name after the title (Pastor/Bishop/…) must be in their account name ("Pastor Marvin" → a "Marvin"). */
 const PASTOR_EMAILS = {
-  "Bishop Younger": ["pastor@therampchurch.com", "pastor@therampchurch.org"],
+  "Bishop Younger": ["pastor@therampchurch.org", "pastor@therampchurch.com"],
   "Pastor Marvin": ["pastormarvin@therampchurch.com"],
   "Pastor Westgate": ["pastor.westgate@therampchurch.com"],
   "Pastor Claude": ["claude@therampchurch.com"]
@@ -2157,7 +2172,7 @@ function leaderDashboard(){
   for (let d = 1; d <= dDaysIn; d++){
     const k = `${dc.month}-${pad(d)}`, miss = declinedByDate[k] || [];
     dcCells += `<button class="day${k === dc.sel ? " sel" : ""}${k === today ? " today" : ""}" data-act="dash-day" data-k="${k}" aria-label="${esc(fmtDay(k))}${miss.length ? ", " + plural(miss.length, "leader absent", "leaders absent") : ""}"${k === dc.sel ? ' aria-pressed="true"' : ""}>
-      <span>${d}</span><span class="dots">${miss.length ? `<i class="cal-noservice" aria-hidden="true">${ICON.x || "•"}</i>` : ""}</span></button>`;
+      <span>${d}</span><span class="dots">${miss.length ? `<i class="abs-count" aria-hidden="true">${miss.length}</i>` : ""}</span></button>`;
   }
   const dcLabel = dfirst.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const selMissed = declinedByDate[dc.sel] || [];
@@ -2174,22 +2189,58 @@ function leaderDashboard(){
       <div class="days">${dcCells}</div>
       <div style="margin-top:14px"><b>${esc(fmtDay(dc.sel))}</b>
         <div style="margin-top:4px">
-          ${dashRow("Leaders absent", selMissed.length ? `<button type="button" class="btn sm" data-act="leader-abs-open" title="${esc(selMissed.map(p => p.name).join(", "))}">${selMissed.length}</button>` : `<span class="hint">None</span>`)}
-          ${selCounts.length ? selCounts.map(r => dashRow(esc(r.service || "Church Count"), `<b>${r.count == null ? "—" : Number(r.count).toLocaleString()}</b>`)).join("") : dashRow("Church count", `<span class="hint">No count entered</span>`)}
-          ${dashRow("Baptisms", `<span class="hint">Coming once the Deacons app is built</span>`)}
-          ${dashRow("New Membership", `<span class="hint">Coming once the new members app is built</span>`)}
+          ${dashRow("Leaders absent", selMissed.length ? `<button type="button" class="linkbtn" style="margin:0" data-act="dash-abs-toggle" aria-expanded="${!!S.dashAbsOpen}">${selMissed.length} ${S.dashAbsOpen ? "▲" : "▼"}</button>` : `<span class="hint">None</span>`)}
+          ${selMissed.length && S.dashAbsOpen ? `<p class="hint" style="margin:4px 0 0">${esc(selMissed.map(p => p.name).join(", "))}</p>` : ""}
         </div></div>
     </div>
-    <div class="panel pad"><b>Church Count by Service</b>
+    <section class="sec" style="margin:0 0 12px"><h2 class="section-label">Service Report — ${esc(fmtDay(dc.sel))}</h2>
+      <div class="panel pad">
+        ${selCounts.length ? selCounts.map(r => dashRow(esc(r.service || "Church Attendance Count"), `<b>${r.count == null ? "—" : Number(r.count).toLocaleString()}</b>`)).join("") : dashRow("Church Attendance Count", `<span class="hint">No count entered</span>`)}
+        ${dashRow("Baptisms", `<span class="hint">Coming once the Deacons app is built</span>`)}
+        ${dashRow("New Membership", `<span class="hint">Coming once the new members app is built</span>`)}
+      </div>
+    </section>
+    <div class="panel pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><b>Church Count by Service</b>${churchByCat.length ? chartToggle("churchCount") : ""}</div>
+      ${churchByCat.length ? renderChart("churchCount", churchByCat.map(x => ({ label: x.c, value: x.last && x.last.count != null ? Number(x.last.count) : 0 }))) : ""}
       ${churchByCat.length ? churchByCat.map(x => dashRow(esc(x.c), `Last: <b>${x.last && x.last.count != null ? Number(x.last.count).toLocaleString() : "—"}</b>${x.last ? ` <small>(${esc(Attendance.fmt(x.last.date))})</small>` : ""}<br><small>Avg ${curYear}: ${x.avg == null ? "—" : x.avg.toLocaleString()}</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
     </div>
-    <div class="panel pad" style="margin-top:12px"><b>Leader Absences — ${curYear}</b>
+    <div class="panel pad" style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><b>Leader Absences — ${curYear}</b><button type="button" class="linkbtn" style="margin:0" data-act="leader-abs-open">Full report →</button></div>
       ${cats.length ? `<div class="field" style="margin:8px 0"><label for="dash-cat">Service</label><select id="dash-cat">${["all", ...cats].map(c => `<option value="${esc(c)}" ${sel === c ? "selected" : ""}>${c === "all" ? "All services" : esc(c)}</option>`).join("")}</select></div>` : ""}
       ${absenceRows.length ? absenceRows.map(r => dashRow(esc(r.p.name), `<small>${esc(r.months.join(", "))}</small><br><b>${r.total} total</b>`)).join("") : `<p class="hint" style="margin:6px 0 0">No absences in ${curYear}.</p>`}
     </div>
-    <div class="panel pad" style="margin-top:12px"><b>Ministry Performance — Last 90 Days</b>
+    <div class="panel pad" style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><b>Ministry Performance — Last 90 Days</b>${perf.length ? chartToggle("ministryPerf") : ""}</div>
+      ${perf.length ? renderChart("ministryPerf", perf.map(x => ({ label: x.t.name, value: x.total ? Math.round(x.confirmed / x.total * 100) : 0 }))) : ""}
       ${perf.length ? perf.map(x => dashRow(esc(x.t.name), `${x.total ? Math.round(x.confirmed / x.total * 100) : 0}% confirmed <small>(${x.confirmed}/${x.total})</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">Nothing scheduled in the last 90 days.</p>`}
     </div></section>`;
+}
+function chartToggle(key){
+  const mode = (S.dashChartMode && S.dashChartMode[key]) || "bar";
+  return `<div class="chart-toggle" role="group" aria-label="Chart style"><button type="button" class="chip${mode === "bar" ? " on" : ""}" data-act="chart-mode" data-k="${key}" data-m="bar" aria-pressed="${mode === "bar"}">Bar</button><button type="button" class="chip${mode === "circle" ? " on" : ""}" data-act="chart-mode" data-k="${key}" data-m="circle" aria-pressed="${mode === "circle"}">Circle</button></div>`;
+}
+function renderChart(key, items){
+  const mode = (S.dashChartMode && S.dashChartMode[key]) || "bar";
+  return mode === "circle" ? pieChart(items) : barChart(items);
+}
+function barChart(items){
+  const max = Math.max(1, ...items.map(i => i.value));
+  return `<div class="chart-bars">${items.map(i => `<div class="chart-bar-row"><span class="chart-bar-label">${esc(i.label)}</span><div class="chart-bar-track"><div class="chart-bar-fill" style="width:${i.value > 0 ? Math.max(2, Math.round(i.value / max * 100)) : 0}%"></div></div><span class="chart-bar-val">${i.value.toLocaleString()}</span></div>`).join("")}</div>`;
+}
+function pieChart(items){
+  const total = items.reduce((s, i) => s + i.value, 0);
+  const colors = ["#6FA4E0", "#EB9393", "#B8B8BE", "#F0A46C", "#6CC69C", "#B9A1EA", "#D2B07C"];
+  if (!total) return `<p class="hint" style="margin:6px 0">Nothing to chart yet.</p>`;
+  let acc = 0;
+  const toXY = f => [50 + 45 * Math.sin(2 * Math.PI * f), 50 - 45 * Math.cos(2 * Math.PI * f)];
+  const segs = items.filter(i => i.value > 0).map((i, idx) => {
+    const frac = i.value / total, start = acc, end = acc + frac; acc = end;
+    return { ...i, start, end, color: colors[idx % colors.length] };
+  });
+  const paths = segs.map(s => {
+    const [x1, y1] = toXY(s.start), [x2, y2] = toXY(s.end), large = (s.end - s.start) > 0.5 ? 1 : 0;
+    return `<path d="M50,50 L${x1.toFixed(2)},${y1.toFixed(2)} A45,45 0 ${large} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${s.color}"></path>`;
+  }).join("");
+  const legend = segs.map(s => `<span class="chart-legend-item"><i style="background:${s.color}"></i>${esc(s.label)}: ${s.value.toLocaleString()} (${Math.round(s.value / total * 100)}%)</span>`).join("");
+  return `<svg viewBox="0 0 100 100" class="chart-pie" role="img" aria-label="Pie chart">${paths}</svg><div class="chart-legend">${legend}</div>`;
 }
 // A leader's full-year absence picture: total absences, what % of their scheduled opportunities that is,
 // a breakdown by service category (skipping any category that's blank), and the actual dates. A date counts
@@ -2203,16 +2254,17 @@ function leaderYearStats(x){
   const totalOpportunities = yearItems.length;
   const pct = totalOpportunities ? Math.round(dates.length / totalOpportunities * 100) : null;
   const catMap = {};
-  yearItems.forEach(i => { if (!i.category) return; (catMap[i.category] = catMap[i.category] || { total: 0, absent: 0 }).total++; });
-  yearItems.forEach(i => { if (i.category && allAbsentDates.has(i.date)) catMap[i.category].absent++; });
-  const categories = Object.keys(catMap).sort().map(c => ({ name: c, total: catMap[c].total, absent: catMap[c].absent, pct: catMap[c].total ? Math.round(catMap[c].absent / catMap[c].total * 100) : 0 }));
+  yearItems.forEach(i => { if (!i.category) return; (catMap[i.category] = catMap[i.category] || { total: 0, dates: new Set() }).total++; });
+  yearItems.forEach(i => { if (i.category && allAbsentDates.has(i.date)) catMap[i.category].dates.add(i.date); });
+  // Only categories they actually missed at least once -- a category they never missed adds nothing here.
+  const categories = Object.keys(catMap).map(c => ({ name: c, total: catMap[c].total, absent: catMap[c].dates.size, dates: [...catMap[c].dates].sort(), pct: catMap[c].total ? Math.round(catMap[c].dates.size / catMap[c].total * 100) : 0 }))
+    .filter(c => c.absent > 0).sort((a, b) => b.absent - a.absent);
   return { total: dates.length, totalOpportunities, pct, categories, dates };
 }
 function leaderAbsRow(p, s){
   return `<section class="panel pad" style="margin-bottom:10px">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><b>${esc(p.name)}</b><span>${s.total} total${s.pct != null ? ` · ${s.pct}% of scheduled services` : ""}</span></div>
-    ${s.categories.length ? `<div style="margin-top:6px">${s.categories.map(c => dashRow(esc(c.name), `${c.absent}/${c.total} <small>(${c.pct}% missed)</small>`)).join("")}</div>` : ""}
-    ${s.dates.length ? `<details style="margin-top:8px"><summary style="cursor:pointer">Dates (${s.dates.length})</summary><p class="hint" style="margin-top:6px">${s.dates.map(d => esc(fmtShort(d))).join(" · ")}</p></details>` : ""}
+    ${s.categories.length ? `<div style="margin-top:6px">${s.categories.map(c => `<details style="padding:6px 0;border-bottom:1px solid var(--line)"><summary style="cursor:pointer;display:flex;justify-content:space-between;gap:10px;list-style:none"><span>${esc(c.name)}</span><span>${c.absent}/${c.total} <small>(${c.pct}% missed)</small></span></summary><p class="hint" style="margin:6px 0 0">${c.dates.map(d => esc(fmtShort(d))).join(" · ")}</p></details>`).join("")}</div>` : `<p class="hint" style="margin-top:6px">No categorized absences.</p>`}
   </section>`;
 }
 function viewLeaderAbsenceReport(){
@@ -2808,9 +2860,11 @@ document.addEventListener("click", async e => {
   if (act === "dash-back"){ S.view = "home"; try { sessionStorage.setItem("rci-serve:view", S.view); } catch(_){} render(); window.scrollTo(0, 0); return; }
   if (act === "leader-abs-open"){ S.view = "leader-abs"; try { sessionStorage.setItem("rci-serve:view", S.view); } catch(_){} render(); window.scrollTo(0, 0); return; }
   if (act === "leader-abs-back"){ S.view = "dashboards"; try { sessionStorage.setItem("rci-serve:view", S.view); } catch(_){} render(); window.scrollTo(0, 0); return; }
-  if (act === "dash-day"){ dashCalInit().sel = b.dataset.k; render(); return; }
-  if (act === "dash-month"){ const dc = dashCalInit(), [y, m] = dc.month.split("-").map(Number), d = new Date(y, m - 1 + Number(b.dataset.d), 1); dc.month = keyOf(d).slice(0, 7); render(); return; }
-  if (act === "dash-cal-today"){ const dc = dashCalInit(); dc.sel = todayKey(); dc.month = todayKey().slice(0, 7); render(); return; }
+  if (act === "dash-day"){ dashCalInit().sel = b.dataset.k; S.dashAbsOpen = false; render(); return; }
+  if (act === "dash-month"){ const dc = dashCalInit(), [y, m] = dc.month.split("-").map(Number), d = new Date(y, m - 1 + Number(b.dataset.d), 1); dc.month = keyOf(d).slice(0, 7); S.dashAbsOpen = false; render(); return; }
+  if (act === "dash-cal-today"){ const dc = dashCalInit(); dc.sel = todayKey(); dc.month = todayKey().slice(0, 7); S.dashAbsOpen = false; render(); return; }
+  if (act === "dash-abs-toggle"){ S.dashAbsOpen = !S.dashAbsOpen; render(); return; }
+  if (act === "chart-mode"){ S.dashChartMode = S.dashChartMode || {}; S.dashChartMode[b.dataset.k] = b.dataset.m; render(); return; }
   if (await Attendance.click(b)) return;
   if (act === "imp-start") impStart([...impPicked()]);
   else if (act === "imp-pick") { const p = impPicked(), k = b.dataset.k; p.has(k) ? p.delete(k) : p.add(k); render(); }
