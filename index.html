@@ -381,7 +381,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "192";   // bump together with CACHE in sw.js
+const APP_VERSION = "193";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -1082,7 +1082,7 @@ function normalize(t, id, f, emailById, col){
     const cat = f.ServiceCategory || "";
     const kind = cat === "🎂 Birthday" ? "profile" : (!f.ServiceDates || /^(absent|no service)$/i.test(cat)) ? "other" : "assign";
     return [{ ...base, kind, date: spDate(f.ServiceDates), category: cat, role: f.Title || "", fullName: f.ChoiceNames || "",
-      email: emailById[f.PersonLookupId] || "", call: f.CallTime || "", time: f.ServiceTime || "",
+      email: emailById[f.PersonLookupId] || "", call: f.CallTime || "", time: f.ServiceTime || "", personId: f.PersonLookupId || "",
       pending: f.Status === "Pending" && f.Published === "Request Sent",
       confirmed: f.Status === "Accepted" && f.Published === "Request Approved",
       declined: f.Status === "Declined",
@@ -1096,7 +1096,7 @@ function normalize(t, id, f, emailById, col){
     const notesHolder = !!f.ServiceDate && lc(f.Title) === "coordinator" && !f.FullName && !positions.length;
     const kind = profile ? "profile" : (!f.ServiceDate || notesHolder || /^(absent|no service)$/i.test(cat)) ? "other" : "assign";
     return [{ ...base, kind, date: spDate(f.ServiceDate), category: cat, role, fullName: f.FullName || "",
-      email: emailById[f.NameEmailLookupId] || "", call: f.CallTime || "", time: f.ServiceTime || "",
+      email: emailById[f.NameEmailLookupId] || "", call: f.CallTime || "", time: f.ServiceTime || "", personId: f.NameEmailLookupId || "",
       pending: f.Status === "Pending" && f.Published === "Request Sent",
       confirmed: f.Status === "Accepted" && f.Published === "Request Approved",
       declined: f.Status === "Declined",
@@ -2418,6 +2418,90 @@ async function abtCancel(id){
   } catch(e){ toast("Couldn't cancel it. " + e.message, true); }
   S.abBusy = null; render();
 }
+
+/* ---------- My Absence (Dec 3): one button, open to anyone on any team's roster, that reports an
+   absence to EVERY team they're on with a single submission -- instead of visiting each team's own app
+   (or, for Armor Bearers, the admin/pastor Time Off tool above) separately. Self-service only: it always
+   reports the signed-in person's own absence, never someone else's. Each team gets exactly what that
+   team's own "Report Time Off" already writes for it, so it shows up wherever that team's own
+   schedule/admin tools already look for an absence. */
+function myAbsenceProfiles(){
+  const myEmails = new Set((S.me?.emails || []).map(lc));
+  if (!myEmails.size) return [];
+  return TEAMS.map(t => {
+    const item = (S.teams[t.key]?.items || []).find(i => i.kind === "profile" && !i.gone && i.email && myEmails.has(lc(i.email)));
+    return item ? { team: t, item } : null;
+  }).filter(Boolean);
+}
+function viewMyAbsence(){
+  const A = S.mya || (S.mya = { month: todayKey().slice(0, 7), sel: new Set(), notes: "" });
+  const profiles = myAbsenceProfiles(), t = todayKey();
+  const head = `<div class="page-h"><button class="back" data-act="mya-back">${ICON.prev}Back</button></div><h1 class="page">My Absence</h1>`;
+  if (!profiles.length) return `${head}<div class="empty">You're not on a team roster yet.</div>`;
+  if (A.done) return `${head}<section class="panel pad"><b>Absence Submitted</b><p class="hint">${A.done.map(k => esc(fmtShort(k))).join(" · ")}</p>
+    <p class="hint">Sent to: ${esc(profiles.map(p => p.team.name).join(", "))}</p>
+    <button class="btn" style="align-self:flex-start" data-act="mya-again">Submit More Dates</button></section>`;
+  const [y, mo] = A.month.split("-").map(Number), first = new Date(y, mo - 1, 1), daysIn = new Date(y, mo, 0).getDate();
+  let cells = ""; for (let n = 0; n < first.getDay(); n++) cells += `<span class="day blank"></span>`;
+  for (let d = 1; d <= daysIn; d++){ const k = `${A.month}-${pad(d)}`, past = k < t, on = A.sel.has(k);
+    cells += `<button type="button" class="day${on ? " sel" : ""}${k === t ? " today" : ""}" data-act="mya-pick" data-k="${k}" ${past ? "disabled" : ""} aria-pressed="${on}" aria-label="${esc(fmtDay(k))}"><span>${d}</span></button>`; }
+  const picked = [...A.sel].sort(), thisMonth = A.month === t.slice(0, 7), busy = S.myaBusy;
+  return `${head}<p class="hint" style="margin-top:-6px">Tap every day you can't serve, then submit. This reports your absence to every team you're on: ${esc(profiles.map(p => p.team.name).join(", "))}.</p>
+    <form class="panel pad stack" id="myaForm">
+      <div class="cal-head"><b>${esc(first.toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</b><div class="cal-nav"><button type="button" class="iconbtn" data-act="mya-month" data-d="-1" aria-label="Previous month" ${thisMonth ? "disabled" : ""}>${ICON.prev}</button><button type="button" class="iconbtn" data-act="mya-month" data-d="1" aria-label="Next month">${ICON.next}</button></div></div>
+      <div class="dow" aria-hidden="true"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
+      <div class="days">${cells}</div>
+      <div class="chips">${picked.length ? picked.map(k => `<button type="button" class="chip" data-act="mya-pick" data-k="${k}" aria-label="Remove ${esc(fmtShort(k))}">${esc(fmtShort(k))} ×</button>`).join("") : `<span class="hint">No dates picked yet.</span>`}</div>
+      <div class="field"><label for="mya-notes">Notes</label><textarea id="mya-notes" placeholder="Anything the schedule teams should know (optional).">${esc(A.notes || "")}</textarea></div>
+      <button class="btn primary" type="submit" ${busy || !picked.length ? "disabled" : ""}>${busy ? "Submitting…" : `Submit Absence${picked.length > 1 ? ` (${picked.length} days)` : ""}`}</button></form>`;
+}
+async function myAbsenceSubmit(){
+  const A = S.mya; if (!A || S.myaBusy) return;
+  const dates = [...A.sel].sort(); if (!dates.length) return;
+  A.notes = ($("#mya-notes")?.value || "").trim();
+  const html = `<p><strong>Dates of Absence:</strong> ${dates.map(k => esc(fmtShort(k))).join("; ")}</p>` + (A.notes ? `<p>${esc(A.notes).replace(/\n/g, "<br>")}</p>` : "");
+  const profiles = myAbsenceProfiles();
+  S.myaBusy = true; render();
+  const okTeams = [];
+  for (const { team: t, item } of profiles){
+    try {
+      if (DEMO){ okTeams.push(t.name); continue; }
+      const site = API.sites[t.key]; if (!site) continue;
+      if (t.key === "security" || t.key === "ushers" || t.key === "greeters"){
+        // Same as that team app's own Report Time Off: the first day on the profile's Time Off Date, every
+        // day (and any note) in Notes for the schedule team to read.
+        await API.update(t.key, item.rowId, { TimeOffDate: dates[0] + "T12:00:00Z", Notes: html });
+        item.timeOff = dates[0]; item.notes = html;
+      } else if (t.key === "productions" || t.key === "worship"){
+        // Same as that app's own Time Off: one "Absent" row per day (Service Date and Time Off Date both
+        // set, so it shows in the list's Time Off view too).
+        const personCol = t.key === "productions" ? "PersonLookupId" : "NameEmailLookupId";
+        for (const k of dates){
+          const fields = { ServiceDate: k + "T12:00:00Z", TimeOffDate: k + "T12:00:00Z", ServiceCategory: "Absent", Status: "Absent", FullName: item.fullName || null, Notes: html };
+          if (item.personId) fields[personCol] = String(item.personId);
+          const r = await API.g(`/sites/${site.siteId}/lists/${site.listId}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fields }) });
+          S.teams[t.key].items.push(...normalize(t, String(r.id), fields, {}, site.col).map(i => ({ ...i, email: item.email || "", personId: item.personId || "" })));
+        }
+      } else if (t.key === "armorbearers"){
+        // Same as the Armor Bearers Time Off tool above, submitting for yourself.
+        const col = site.col || {}, c = n => col[n] || n;
+        for (const k of dates){
+          const fields = { [c("ServiceDate")]: k + "T12:00:00Z", [c("ServiceCategory")]: "Absent", [c("Status")]: "Unavailable", [c("ArchiveStatus")]: "Active", [c("SecurityName")]: item.fullName, Notes: html };
+          if (item.personId) fields[c("Name") + "LookupId"] = String(item.personId);
+          const r = await API.g(`/sites/${site.siteId}/lists/${site.listId}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fields }) });
+          S.teams.armorbearers.items.push(...normalize(t, String(r.id), fields, {}, col).map(i => ({ ...i, email: item.email || "", personId: item.personId || "" })));
+        }
+      } else continue;
+      okTeams.push(t.name);
+    } catch(e){ console.warn(t.name + ": couldn't submit the absence.", e); }
+  }
+  S.myaBusy = null;
+  if (okTeams.length){
+    A.done = dates; A.sel = new Set(); A.notes = "";
+    toast(okTeams.length === profiles.length ? "Absence submitted to all your teams." : `Absence submitted to ${okTeams.join(", ")}.${okTeams.length < profiles.length ? " Some teams couldn't be reached -- try again shortly for the rest." : ""}`);
+  } else toast("Couldn't submit your absence. Try again shortly.", true);
+  render();
+}
 function viewCalendar(){
   if (!S.cal.sel){ const first = upcoming()[0]; S.cal.sel = first && first.date <= addDays(todayKey(), 31) ? first.date : todayKey(); }
   const teams = myTeams(), off = S.cal.off;
@@ -2447,7 +2531,8 @@ function viewCalendar(){
     <section class="panel cal"><div class="cal-head"><b>${esc(label)}</b><div class="cal-nav"><button class="btn sm" data-act="cal-today">Today</button><button class="iconbtn" data-act="month" data-d="-1" aria-label="Previous month">${ICON.prev}</button><button class="iconbtn" data-act="month" data-d="1" aria-label="Next month">${ICON.next}</button></div></div>
       <div class="dow" aria-hidden="true"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
       <div class="days">${cells}</div></section>
-    <section class="sec"><div class="sec-head"><h2>${esc(fmtDay(sel))}</h2>${abWhoList().length || canEditChurch ? `<div class="acts">
+    <section class="sec"><div class="sec-head"><h2>${esc(fmtDay(sel))}</h2>${myAbsenceProfiles().length || abWhoList().length || canEditChurch ? `<div class="acts">
+        ${myAbsenceProfiles().length ? `<button class="iconbtn sm" data-act="mya-open" aria-label="Report My Absence" title="Report My Absence">${ICON_AWAY}</button>` : ""}
         ${abWhoList().length ? `<button class="iconbtn sm" data-act="abt-open" aria-label="Armor Bearers Time Off" title="Armor Bearers Time Off">${ICON_AWAY}</button>` : ""}
         ${canEditChurch ? `<button class="iconbtn sm" data-act="church-add" aria-label="Add a church event">${ICON.plus}</button>
         <button class="iconbtn sm danger" data-act="church-noservice" aria-label="Mark no service this day">${ICON.ban}</button>` : ""}</div>` : ""}</div>
@@ -2644,7 +2729,7 @@ function render(){
     return;
   }
   const tabsArr = tabsList();
-  const body = S.view === "attendance" ? viewAttendance() : S.view === "ab-timeoff" ? viewAbTimeOff() : S.view === "church-event" ? viewChurchEventInfo() : (S.view === "announcements" && SHOW_ANNOUNCEMENTS) ? viewAnnouncements() : S.view === "calendar" ? viewCalendar() : (S.view === "giving" && SHOW_GIVING) ? viewGiving()
+  const body = S.view === "attendance" ? viewAttendance() : S.view === "ab-timeoff" ? viewAbTimeOff() : S.view === "my-absence" ? viewMyAbsence() : S.view === "church-event" ? viewChurchEventInfo() : (S.view === "announcements" && SHOW_ANNOUNCEMENTS) ? viewAnnouncements() : S.view === "calendar" ? viewCalendar() : (S.view === "giving" && SHOW_GIVING) ? viewGiving()
     : S.view === "install" ? viewInstall() : S.view === "leader-about" ? Rosters.aboutView() : S.view === "messages" ? Comm.view() : S.view === "teams" ? viewTeams() : S.view === "dashboards" ? viewDashboards() : S.view === "profile" ? viewProfile() : viewHome();
   const tabs = `<nav class="tabs" aria-label="Main"><div class="wrap" style="grid-template-columns:repeat(${tabsArr.length},minmax(0,1fr))">${tabsArr.map(([v, l, ic]) =>
     `<button data-act="tab" data-view="${v}"${(S.view === "leader-about" ? "teams" : S.view) === v ? ' aria-current="page"' : ""}>${ic}<span class="tab-label">${l}</span>${v === "messages" && Comm.totalUnread() ? `<span class="count" aria-label="${Comm.totalUnread()} unread messages">${Comm.totalUnread()}</span>` : ""}${v === "home" && n ? `<span class="count" aria-hidden="true">${n}</span>` : ""}</button>`).join("")}</div></nav>`;
@@ -2742,6 +2827,11 @@ document.addEventListener("click", async e => {
   else if (act === "allow-badge"){ try { await Notification.requestPermission(); } catch(_){} updateBadge(); render(); }
   else if (act === "day"){ S.cal.sel = b.dataset.k; render(); }
   else if (act === "abt-open"){ S.abtBack = S.view; S.abt = { month: (S.cal.sel >= todayKey() ? S.cal.sel : todayKey()).slice(0, 7), sel: new Set(S.cal.sel >= todayKey() ? [S.cal.sel] : []), notes: "" }; S.abtConfirm = null; S.view = "ab-timeoff"; render(); window.scrollTo(0, 0); }
+  else if (act === "mya-open"){ S.myaBack = S.view; S.mya = { month: (S.cal.sel >= todayKey() ? S.cal.sel : todayKey()).slice(0, 7), sel: new Set(S.cal.sel >= todayKey() ? [S.cal.sel] : []), notes: "" }; S.view = "my-absence"; render(); window.scrollTo(0, 0); }
+  else if (act === "mya-back"){ S.view = S.myaBack || "calendar"; S.mya = null; render(); }
+  else if (act === "mya-again"){ S.mya.done = null; render(); }
+  else if (act === "mya-month"){ const [y, m] = S.mya.month.split("-").map(Number), d = new Date(y, m - 1 + Number(b.dataset.d), 1); S.mya.month = d.getFullYear() + "-" + pad(d.getMonth() + 1); S.mya.notes = $("#mya-notes")?.value || S.mya.notes; render(); }
+  else if (act === "mya-pick"){ const k = b.dataset.k; S.mya.sel.has(k) ? S.mya.sel.delete(k) : S.mya.sel.add(k); S.mya.notes = $("#mya-notes")?.value || S.mya.notes; render(); }
   else if (act === "abt-back"){ S.view = S.abtBack || "calendar"; S.abt = null; render(); }
   else if (act === "abt-again"){ S.abt.done = null; render(); }
   else if (act === "abt-month"){ const [y, m] = S.abt.month.split("-").map(Number), d = new Date(y, m - 1 + Number(b.dataset.d), 1); S.abt.month = d.getFullYear() + "-" + pad(d.getMonth() + 1); S.abt.notes = $("#abt-notes")?.value || S.abt.notes; render(); }
@@ -2893,6 +2983,7 @@ document.addEventListener("submit", async e => {
     return;
   }
   if (e.target.id === "abtForm"){ e.preventDefault(); abtSubmit(); return; }
+  if (e.target.id === "myaForm"){ e.preventDefault(); myAbsenceSubmit(); return; }
   if (e.target.id !== "annForm") return;
   e.preventDefault();
   annDraftSave();
