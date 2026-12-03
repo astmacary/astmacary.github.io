@@ -291,6 +291,15 @@ button.row.row-clickable:hover{background:var(--surface-2)}
 .chevbtn{background:none;border:none;padding:4px 0;margin-top:4px;color:var(--muted);font-size:13px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:4px;cursor:pointer}
 .chevbtn .chev{display:inline-flex;width:14px;height:14px;transition:transform .15s}
 .chevbtn .chev.open{transform:rotate(180deg)}
+.attn-table{display:flex;flex-direction:column}
+.attn-row{padding:10px 0;border-top:1px solid var(--line)}
+.attn-row:first-child{border-top:none;padding-top:4px}
+.attn-name{font-weight:700;margin-bottom:6px}
+.attn-stats{display:flex;gap:8px}
+.attn-stat{flex:1;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 4px;text-align:center}
+.attn-stat .attn-label{display:block;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+.attn-stat .attn-val{display:block;font-size:17px;font-weight:700;margin-top:2px}
+.attn-last{margin-top:6px;font-size:12px;color:var(--muted)}
 .dash-team-details summary{list-style:none;cursor:pointer}
 .dash-team-details summary::-webkit-details-marker{display:none}
 .dash-team-details[open] summary .roster-chevron svg{transform:rotate(180deg)}
@@ -406,7 +415,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "200";   // bump together with CACHE in sw.js
+const APP_VERSION = "201";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -2250,9 +2259,16 @@ function leaderDashboard(){
     <section class="sec" style="margin:0 0 12px"><h2 class="section-label">Church Attendance Report — ${esc(fmtDay(dc.sel))}</h2>
       <div class="panel pad">
         ${dashRow("Total", `<b>${selCounts.length ? selCounts.reduce((s,r) => s + (r.count != null ? Number(r.count) : 0), 0).toLocaleString() : "—"}</b>`)}
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px"><b>Average by Service</b>${churchByCat.length ? chartToggle("churchCount") : ""}</div>
-        ${churchByCat.length ? renderChart("churchCount", churchByCat.map(x => ({ label: x.c, value: x.yearAvg || 0 }))) : ""}
-        ${churchByCat.length ? churchByCat.map(x => dashRow(esc(x.c), `${esc(prevMonthLabel)} avg: <b>${x.prevMonthAvg == null ? "—" : x.prevMonthAvg.toLocaleString()}</b><br><small>${esc(curMonthLabel)} avg: ${x.monthAvg == null ? "—" : x.monthAvg.toLocaleString()}</small><br><small>${curYear} avg: ${x.yearAvg == null ? "—" : x.yearAvg.toLocaleString()}</small><br><small>Last: ${x.last && x.last.count != null ? Number(x.last.count).toLocaleString() : "—"}${x.last ? ` (${esc(Attendance.fmt(x.last.date))})` : ""}</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
+        <b style="display:block;margin:10px 0 2px">Average by Service</b>
+        ${churchByCat.length ? `<div class="attn-table">${churchByCat.map(x => `<div class="attn-row">
+            <div class="attn-name">${esc(x.c)}</div>
+            <div class="attn-stats">
+              <div class="attn-stat"><span class="attn-label">${esc(prevMonthLabel)}</span><span class="attn-val">${x.prevMonthAvg == null ? "—" : x.prevMonthAvg.toLocaleString()}</span></div>
+              <div class="attn-stat"><span class="attn-label">${esc(curMonthLabel)}</span><span class="attn-val">${x.monthAvg == null ? "—" : x.monthAvg.toLocaleString()}</span></div>
+              <div class="attn-stat"><span class="attn-label">${curYear}</span><span class="attn-val">${x.yearAvg == null ? "—" : x.yearAvg.toLocaleString()}</span></div>
+            </div>
+            <div class="attn-last">Last: ${x.last && x.last.count != null ? Number(x.last.count).toLocaleString() : "—"}${x.last ? ` (${esc(Attendance.fmt(x.last.date))})` : ""}</div>
+          </div>`).join("")}</div>` : `<p class="hint" style="margin:6px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
       </div>
       <div class="panel pad" style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><b>Leader Absences — ${curYear}</b><button type="button" class="linkbtn" style="margin:0" data-act="leader-abs-open">Full report →</button></div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0">
