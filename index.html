@@ -422,7 +422,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "202";   // bump together with CACHE in sw.js
+const APP_VERSION = "203";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -2200,13 +2200,8 @@ function leaderDashboard(){
   const today = todayKey(), yearStart = today.slice(0,4) + "-01-01", monthStart = today.slice(0,7) + "-01", curYear = today.slice(0,4);
   const withItems = leadershipWithItems();
   if (!Attendance.rows && !Attendance.loading) Attendance.load();
-  const cats = [...new Set(withItems.flatMap(({items}) => items.map(i => i.category).filter(Boolean)))].sort();
-  const sortedCats = [...cats].sort((a,b) => { const ka = serviceSortKey(a), kb = serviceSortKey(b); return ka[0] - kb[0] || ka[1] - kb[1] || ka[2].localeCompare(kb[2]); });
-  const sel = (S.dashCategory && sortedCats.includes(S.dashCategory)) ? S.dashCategory : sortedCats[0];
-  const absenceRows = withItems.map(x => {
-    const yr = [...personAbsenceDates(x, sel)].filter(d => d >= yearStart && d <= today);
-    return { p: x.p, total: yr.length };
-  }).filter(r => r.total > 0).sort((a,b) => b.total - a.total);
+  // Each leader's year-to-date absences against how many services they had scheduled.
+  const absenceRows = withItems.map(x => ({ p: x.p, stats: leaderYearStats(x) })).filter(r => r.stats.total > 0).sort((a,b) => b.stats.total - a.stats.total);
 
   // Church count, grouped by service category: last count, and the previous month's, this
   // month's, and this year's average per category.
@@ -2277,14 +2272,13 @@ function leaderDashboard(){
           </div>`).join("")}</div>` : `<p class="hint" style="margin:8px 0 0">${Attendance.loading ? "Loading…" : "No attendance has been entered yet."}</p>`}
       </div>
       <div class="panel pad" style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><b>Leader Absences — ${curYear}</b><button type="button" class="linkbtn" style="margin:0" data-act="leader-abs-open">Full report →</button></div>
-        ${cats.length ? `<select id="dash-cat" class="dash-select" style="margin:8px 0">${sortedCats.map(c => `<option value="${esc(c)}" ${sel === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}
-        ${absenceRows.length ? absenceDualChart(absenceRows.map(r => ({ label: r.p.name, value: r.total }))) : `<p class="hint" style="margin:6px 0 0">No absences in ${curYear}.</p>`}
+        ${absenceRows.length ? absenceDualChart(absenceRows.map(r => ({ label: r.p.name, value: r.stats.total, scheduled: r.stats.totalOpportunities, pct: r.stats.pct }))) : `<p class="hint" style="margin:6px 0 0">No absences in ${curYear}.</p>`}
       </div>
     </section>
-    <div class="panel pad" style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><b>Ministry Performance — Last 90 Days</b>${perf.length ? chartToggle("ministryPerf") : ""}</div>
+    ${isAnyPastor() ? "" : `<div class="panel pad" style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><b>Ministry Performance — Last 90 Days</b>${perf.length ? chartToggle("ministryPerf") : ""}</div>
       ${perf.length ? renderChart("ministryPerf", perf.map(x => ({ label: x.t.name, value: x.total ? Math.round(x.confirmed / x.total * 100) : 0 }))) : ""}
       ${perf.length ? perf.map(x => dashRow(esc(x.t.name), `${x.total ? Math.round(x.confirmed / x.total * 100) : 0}% confirmed <small>(${x.confirmed}/${x.total})</small>`)).join("") : `<p class="hint" style="margin:6px 0 0">Nothing scheduled in the last 90 days.</p>`}
-    </div></section>`;
+    </div>`}</section>`;
 }
 function chartToggle(key){
   const mode = (S.dashChartMode && S.dashChartMode[key]) || "bar";
@@ -2318,14 +2312,12 @@ function pieChart(items){
   const legend = segs.map(s => `<span class="chart-legend-item"><i style="background:${s.color}"></i>${esc(s.label)}: ${s.value.toLocaleString()} (${Math.round(s.value / total * 100)}%)</span>`).join("");
   return `<svg viewBox="0 0 100 100" class="chart-pie" role="img" aria-label="Pie chart">${paths}</svg><div class="chart-legend">${legend}</div>`;
 }
-// Leader Absences: bar and pie shown together (not a toggle between pages), with each bar's
-// share of the total absences shown next to its count.
+// Leader Absences: bar and pie shown together (not a toggle between pages). Each bar's own
+// number is how many of their scheduled services they missed out of how many were scheduled.
 function absenceDualChart(items){
-  const total = items.reduce((s, i) => s + i.value, 0);
   const max = Math.max(1, ...items.map(i => i.value));
   const bars = `<div class="chart-bars">${items.map(i => {
-    const pct = total ? Math.round(i.value / total * 100) : 0;
-    return `<div class="chart-bar-row"><span class="chart-bar-label">${esc(i.label)}</span><div class="chart-bar-track"><div class="chart-bar-fill" style="width:${i.value > 0 ? Math.max(2, Math.round(i.value / max * 100)) : 0}%"></div></div><span class="chart-bar-val">${i.value.toLocaleString()} <small>(${pct}%)</small></span></div>`;
+    return `<div class="chart-bar-row"><span class="chart-bar-label">${esc(i.label)}</span><div class="chart-bar-track"><div class="chart-bar-fill" style="width:${i.value > 0 ? Math.max(2, Math.round(i.value / max * 100)) : 0}%"></div></div><span class="chart-bar-val">${i.value.toLocaleString()}/${i.scheduled != null ? i.scheduled.toLocaleString() : "—"} <small>${i.pct != null ? `(${i.pct}%)` : ""}</small></span></div>`;
   }).join("")}</div>`;
   return `<div class="dual-chart"><div class="dual-chart-bar">${bars}</div><div class="dual-chart-pie">${pieChart(items)}</div></div>`;
 }
@@ -3157,7 +3149,6 @@ document.addEventListener("click", async e => {
 document.addEventListener("change", e => {
   if (e.target.id === "abt-who"){ S.abt.who = e.target.value; S.abt.sel = new Set(); S.abtConfirm = null; S.abt.done = null; render(); return; }
   if (e.target.id === "imp-person-select"){ S.impPersonPick = e.target.value; render(); }
-  if (e.target.id === "dash-cat"){ S.dashCategory = e.target.value; render(); }
   if (e.target.id === "ann-flyer" && e.target.files[0]){
     annDraftSave(); S.annDraft.file = e.target.files[0];
     S.annDraft.preview = URL.createObjectURL(e.target.files[0]); render();
