@@ -441,7 +441,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "209";   // bump together with CACHE in sw.js
+const APP_VERSION = "210";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -1511,6 +1511,7 @@ async function loadAll(){
   S.loading = false; S.loadedAt = Date.now(); S.phase = "ready";
   if (!S.cal.sel){ const first = upcoming()[0]; S.cal.sel = first && first.date <= addDays(todayKey(), 31) ? first.date : todayKey(); }
   updateBadge(); render();
+  void loadUshersAdmins();
   void maybeBalloons();
   void confirmTeamAccess();
   void Rosters.load('leadership').then(() => Push.init());
@@ -2976,8 +2977,25 @@ function viewGiving(){
 }
 /* Church attendance (shared attendance.js; list "Attendance" on this RCI Serve site): the Ushers app's admins
    plus the Church Calendar editors (Ashley, Pastor Marvin) enter counts here or in the Ushers app. */
-const ATT_EXTRA = ["pastormarvin@therampchurch.com"];   // Ushers app admins added through its Make Admin button
-const canEnterAttendance = () => !!S.me && (DEMO || isEditorOf(TEAMS.find(t => t.key === "ushers")) || isEditorOf(CHURCH_CAL) || ATT_EXTRA.some(e => S.me.emails.includes(e)));
+/* Ushers admins added with the Ushers app's Make Admin button live in that site's Site Assets app/admins.json.
+   Read it after each load so the same people get the attendance icon here, with no second list to keep by hand.
+   (Only an Ushers admin needs to find themselves in it, and they can read that site.) */
+let ushersAdmins = [];
+async function loadUshersAdmins(){
+  if (DEMO || !S.me) return;
+  try {
+    const t = TEAMS.find(x => x.key === "ushers");
+    const site = await API.g(`/sites/${CONFIG.siteHost}:${t.sitePath}?$select=id`);
+    const drives = await API.g(`/sites/${site.id}/drives?$select=id,name,webUrl`);
+    const d = drives.value.find(x => /\/SiteAssets$/i.test(x.webUrl)) || drives.value.find(x => /site assets/i.test(x.name))
+      || await API.g(`/sites/${site.id}/lists/${encodeURIComponent("Site Assets")}/drive?$select=id`).catch(() => null);
+    if (!d) return;
+    const v = await API.g(`/drives/${d.id}/root:/app/admins.json:/content`).catch(e => { if (e.status === 404) return []; throw e; });
+    const next = Array.isArray(v) ? v.map(e => String(e).toLowerCase().trim()) : [];
+    if (next.join() !== ushersAdmins.join()){ ushersAdmins = next; if (S.view === "home" || S.view === "attendance") render(); }
+  } catch(e){ /* not an Ushers site member, or offline: keep what we had */ }
+}
+const canEnterAttendance = () => !!S.me && (DEMO || isEditorOf(TEAMS.find(t => t.key === "ushers")) || isEditorOf(CHURCH_CAL) || ushersAdmins.some(e => S.me.emails.includes(e)));
 Attendance.init({ g: (p, o) => API.g(p, o), render: () => { if (S.view === "attendance" || S.view === "dashboards") render(); }, toast: (m, bad) => toast(m, bad), canEdit: canEnterAttendance,
   // Today's services from the Ushers schedule (the same rows the Ushers app uses), so both apps save the same service name.
   services: () => { const k = todayKey(), rows = (S.teams.ushers?.items || []).filter(i => i.date === k);
