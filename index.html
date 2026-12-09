@@ -441,7 +441,7 @@ button.team-pill,.comm button.team-pill{display:inline-flex;align-items:center;g
    It reads each team's SharePoint list with that app's own rules.
    ============================================================ */
 const OPEN_TEAMS = new URLSearchParams(location.search).has("teams");
-const APP_VERSION = "211";   // bump together with CACHE in sw.js
+const APP_VERSION = "212";   // bump together with CACHE in sw.js
 const CONFIG = {
   clientId: "cd20cb76-a6e8-47fa-9abf-c8e17fb5594d",   // the "RCI Productions" Entra app registration (shared by all the apps)
   tenantId: "4351910e-4abe-4ff8-a519-ce7ac8cad567",
@@ -475,13 +475,15 @@ const MINISTRIES = [
     sitePath: "/sites/RCIMarriage", listName: "Couples" }
 ];
 /* Some ministries are restricted to a fixed, hand-picked list of people regardless of SharePoint
-   membership or hub-admin status — e.g. Marriage should only ever be visible to Ashley and Marvin,
-   including while previewing as a team member (S.me is swapped to the preview identity then, so this
-   naturally hides it there too). Anything not listed here falls back to the normal member/admin check. */
+   membership or hub-admin status, PLUS anyone who serves on at least one other team — e.g. Marriage
+   is always visible to Ashley and Marvin, and to anyone else who's a member of (or admin on) one of
+   the regular TEAMS, same access Ashley and Marvin already have. Previewing as a team member swaps
+   S.me to that identity, so this naturally follows them there too. Anything not listed here falls
+   back to the normal member/admin check. */
 const MINISTRY_ALLOWLIST = { marriage: ["ashley.stmacary@therampchurch.com", "pastormarvin@therampchurch.com"] };
 function canViewMinistry(m){
   const allow = MINISTRY_ALLOWLIST[m.key];
-  if (allow) return !!S.me?.emails?.some(e => allow.includes(lc(e)));
+  if (allow) return !!S.me?.emails?.some(e => allow.includes(lc(e))) || myTeams().length > 0;
   return !!(S.ministries?.[m.key]?.member || (Rosters.isHubAdmin(S.me || {}) && S.ministries?.[m.key] && !S.ministries[m.key].noAccess));
 }
 /* The church-wide calendar (not a team — no membership, no requests). Listed first in the calendar's chip row. */
